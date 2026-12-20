@@ -1,0 +1,10 @@
+
+{
+  "display_name": "SillyTavern Memories",
+  "loading_order": 10,
+  "js": "index.js",
+  "css": "style.css",
+  "author": "SillyTavern Memories",
+  "version": "0.1.0",
+  "auto_update": true
+}
