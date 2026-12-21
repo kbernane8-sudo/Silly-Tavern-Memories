@@ -1,0 +1,62 @@
+
+#stm-memory-panel {
+    margin-top: 10px;
+}
+
+#stm-memory-panel .stm-description {
+    color: var(--SmartThemeBodyColor);
+    opacity: 0.8;
+    margin-bottom: 12px;
+}
+
+#stm-memory-panel textarea {
+    width: 100%;
+    box-sizing: border-box;
+    resize: vertical;
+    min-height: 85px;
+    padding: 10px;
+    border-radius: 8px;
+}
+
+#stm-memory-panel .stm-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+#stm-memory-panel .stm-status {
+    margin-top: 10px;
+    opacity: 0.8;
+    font-size: 0.9em;
+}
+
+#stm-memory-panel hr {
+    margin: 15px 0;
+    opacity: 0.3;
+}
+
+#stm-memory-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 10px;
+}
+
+#stm-memory-panel .stm-memory-card {
+    padding: 12px;
+    border: 1px solid var(--SmartThemeBorderColor);
+    border-radius: 10px;
+    background: var(--SmartThemeBlurTintColor);
+    overflow-wrap: anywhere;
+}
+
+#stm-memory-panel .stm-memory-card p {
+    margin: 0 0 8px;
+    white-space: pre-wrap;
+}
+
+#stm-memory-panel .stm-memory-card small {
+    display: block;
+    opacity: 0.7;
+    margin-bottom: 8px;
+}
