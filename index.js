@@ -67,10 +67,18 @@ function createPanel() {
                     placeholder="Запиши важное событие, факт или воспоминание..."
                 ></textarea>
 
-                <div class="stm-buttons">
+                                <div class="stm-buttons">
                     <button id="stm-add-memory" class="menu_button">
                         Добавить воспоминание
                     </button>
+
+                    <button id="stm-test-ai" class="menu_button">
+                        Проверить анализ ИИ
+                    </button>
+                </div>
+
+                <div id="stm-ai-result" class="stm-memory-card">
+                    Здесь появится результат анализа.
                 </div>
 
                 <div id="stm-status" class="stm-status">
