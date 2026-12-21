@@ -1,44 +1,66 @@
 
 const MODULE_NAME = 'SillyTavernMemories';
 const DATA_KEY = 'silly_tavern_memories';
+const AUTO_KEY = 'silly_tavern_memories_auto';
+
+const DEFAULT_INTERVAL = 20;
+const REQUEST_TIMEOUT = 90000;
 
 let panel = null;
+let processing = false;
+let generationPending = false;
 
 function getChatData() {
     const context = SillyTavern.getContext();
 
-    if (!context.chatMetadata || !context.chat) {
-        return null;
-    }
+    if (!context.chatMetadata || !context.chat) return null;
 
     if (!Array.isArray(context.chatMetadata[DATA_KEY])) {
         context.chatMetadata[DATA_KEY] = [];
     }
 
+    if (!context.chatMetadata[AUTO_KEY]) {
+        context.chatMetadata[AUTO_KEY] = {
+            enabled: true,
+            interval: DEFAULT_INTERVAL,
+            processedThrough: 0,
+            initialScanComplete: false,
+        };
+    }
+
+    const settings = context.chatMetadata[AUTO_KEY];
+
+    if (typeof settings.enabled !== 'boolean') settings.enabled = true;
+    if (!Number.isFinite(settings.interval)) settings.interval = DEFAULT_INTERVAL;
+    if (!Number.isFinite(settings.processedThrough)) settings.processedThrough = 0;
+
     return {
         context,
         memories: context.chatMetadata[DATA_KEY],
+        settings,
+        chat: context.chat,
     };
 }
 
 async function saveMemories() {
     const data = getChatData();
+    if (!data) return false;
 
-    if (!data) {
-        return false;
-    }
-
-    const { saveMetadata } = data.context;
-
-    await saveMetadata();
+    await data.context.saveMetadata();
     return true;
+}
+
+function showStatus(message) {
+    const element = panel?.querySelector('#stm-status');
+    if (element) element.textContent = message;
 }
 
 function createPanel() {
     if (panel) return;
 
-    const container = document.querySelector('#extensions_settings2')
-        || document.querySelector('#extensions_settings');
+    const container =
+        document.querySelector('#extensions_settings2') ||
+        document.querySelector('#extensions_settings');
 
     if (!container) {
         console.warn(`[${MODULE_NAME}] Settings panel not found.`);
@@ -61,13 +83,37 @@ function createPanel() {
                     Долговременная память текущего чата.
                 </p>
 
+                <div class="stm-setting">
+                    <label>
+                        <input type="checkbox" id="stm-auto-enabled" checked>
+                        <b>Auto Memories</b>
+                    </label>
+                    <small>Автоматически анализировать историю чата.</small>
+                </div>
+
+                <div class="stm-setting">
+                    <label for="stm-interval">
+                        <b>Memory Interval</b>
+                    </label>
+                    <input
+                        type="number"
+                        id="stm-interval"
+                        min="1"
+                        max="200"
+                        value="20"
+                    >
+                    <small>Количество новых сообщений до анализа.</small>
+                </div>
+
+                <hr>
+
                 <textarea
                     id="stm-new-memory"
                     rows="4"
                     placeholder="Запиши важное событие, факт или воспоминание..."
                 ></textarea>
 
-                                <div class="stm-buttons">
+                <div class="stm-buttons">
                     <button id="stm-add-memory" class="menu_button">
                         Добавить воспоминание
                     </button>
@@ -96,67 +142,49 @@ function createPanel() {
     container.appendChild(panel);
 
     panel.querySelector('#stm-test-ai')
-        .addEventListener('click', testAI);
+        .addEventListener('click', () => processQueue(true));
+
+    panel.querySelector('#stm-add-memory')
+        .addEventListener('click', addMemory);
+
+    panel.querySelector('#stm-auto-enabled')
+        .addEventListener('change', updateSettings);
+
+    panel.querySelector('#stm-interval')
+        .addEventListener('change', updateSettings);
 
     refreshPanel();
 }
 
+async function updateSettings() {
+    const data = getChatData();
+    if (!data) return;
 
-async function testAI() {
-    const button = panel?.querySelector('#stm-test-ai');
-    const resultBox = panel?.querySelector('#stm-ai-result');
+    data.settings.enabled =
+        panel.querySelector('#stm-auto-enabled').checked;
 
-    const context = SillyTavern.getContext();
+    const interval = Number(
+        panel.querySelector('#stm-interval').value
+    );
 
-    if (!context.chat || context.chat.length === 0) {
-        showStatus('Сначала открой чат с сообщениями.');
-        return;
-    }
+    data.settings.interval = Math.min(
+        200,
+        Math.max(1, Number.isFinite(interval) ? interval : DEFAULT_INTERVAL)
+    );
 
-    if (typeof context.generateQuietPrompt !== 'function') {
-        showStatus('Функция фоновой генерации недоступна.');
-        return;
-    }
-
-    button.disabled = true;
-    resultBox.textContent = 'ИИ анализирует историю чата...';
-    showStatus('Отправляю запрос выбранной модели...');
+    panel.querySelector('#stm-interval').value =
+        data.settings.interval;
 
     try {
-        const result = await context.generateQuietPrompt({
-            quietPrompt: `
-Ты помощник системы долговременной памяти.
+        await saveMemories();
+        showStatus('Настройки сохранены. 💙');
 
-Проанализируй историю чата выше.
-
-Выдели до трёх действительно важных событий,
-фактов или изменений в отношениях персонажей.
-
-Не выдумывай информацию.
-Не пересказывай обычные реплики.
-Пиши кратко на русском языке.
-
-Если важных событий нет, так и скажи.
-Верни только результат анализа.
-            `,
-            responseLength: 180,
-            quietName: 'SillyTavern Memories',
-            removeReasoning: true,
-        });
-
-        const answer = String(result ?? '').trim();
-
-        resultBox.textContent = answer || 'Модель вернула пустой ответ.';
-
-        showStatus('Проверка завершена. Память не изменена! 💙');
-
+        if (data.settings.enabled) {
+            processQueue(false);
+        }
     } catch (error) {
-        console.error(`[${MODULE_NAME}] AI test failed:`, error);
-
-        resultBox.textContent = 'Не удалось получить ответ от модели.';
-        showStatus('Ошибка анализа. Проверь консоль.');
-    } finally {
-        button.disabled = false;
+        console.error(`[${MODULE_NAME}] Settings save failed:`, error);
+        showStatus('Не удалось сохранить настройки.');
     }
 }
 
@@ -167,13 +195,7 @@ function renderMemories() {
     list.replaceChildren();
 
     const data = getChatData();
-
-    if (!data) {
-        showStatus('Открой чат, чтобы работать с памятью.');
-        return;
-    }
-
-    showStatus(`Воспоминаний: ${data.memories.length}`);
+    if (!data) return;
 
     if (data.memories.length === 0) {
         const empty = document.createElement('p');
@@ -190,19 +212,39 @@ function renderMemories() {
         text.textContent = memory.text;
 
         const date = document.createElement('small');
-        date.textContent = new Date(memory.date).toLocaleString();
+        date.textContent = memory.date
+            ? new Date(memory.date).toLocaleString()
+            : '';
 
         const remove = document.createElement('button');
         remove.className = 'menu_button';
         remove.textContent = 'Удалить';
 
-        remove.addEventListener('click', () => {
-            deleteMemory(index);
-        });
+        remove.addEventListener('click', () => deleteMemory(index));
 
         card.append(text, date, remove);
         list.appendChild(card);
     });
+}
+
+function refreshPanel() {
+    if (!panel) return;
+
+    const data = getChatData();
+
+    if (!data) {
+        showStatus('Открой чат, чтобы работать с памятью.');
+        return;
+    }
+
+    panel.querySelector('#stm-auto-enabled').checked =
+        data.settings.enabled;
+
+    panel.querySelector('#stm-interval').value =
+        data.settings.interval;
+
+    renderMemories();
+    showStatus(`Воспоминаний: ${data.memories.length}`);
 }
 
 async function addMemory() {
@@ -215,7 +257,6 @@ async function addMemory() {
     }
 
     const data = getChatData();
-
     if (!data) {
         showStatus('Сначала открой чат.');
         return;
@@ -234,13 +275,12 @@ async function addMemory() {
         showStatus('Воспоминание сохранено! 💙');
     } catch (error) {
         console.error(`[${MODULE_NAME}] Save failed:`, error);
-        showStatus('Ошибка сохранения. Проверь консоль.');
+        showStatus('Ошибка сохранения.');
     }
 }
 
 async function deleteMemory(index) {
     const data = getChatData();
-
     if (!data || !data.memories[index]) return;
 
     if (!confirm('Удалить это воспоминание?')) return;
@@ -257,9 +297,290 @@ async function deleteMemory(index) {
     }
 }
 
-function refreshPanel() {
-    if (panel) {
-        renderMemories();
+function formatMessages(messages) {
+    return messages.map((message) => {
+        const role = message.is_user ? 'Пользователь' : 'Персонаж';
+        const name = message.name ? ` (${message.name})` : '';
+        const content = String(message.mes || '').trim();
+
+        return `${role}${name}: ${content}`;
+    }).filter(Boolean).join('\n\n');
+}
+
+function parseMemories(answer) {
+    const cleaned = String(answer || '')
+        .replace(/```[\s\S]*?```/g, '')
+        .trim();
+
+    if (!cleaned || /NO_IMPORTANT_MEMORIES/i.test(cleaned)) {
+        return [];
+    }
+
+    return cleaned
+        .split('\n')
+        .map(line => line.trim())
+        .map(line => line.replace(/^[-*•]\s*/, ''))
+        .map(line => line.replace(/^\d+[.)]\s*/, ''))
+        .filter(line => line.length > 10)
+        .filter(line => !/^важные воспоминания:?$/i.test(line));
+}
+
+function normalizeMemory(text) {
+    return text.toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+}
+
+function mergeMemories(existing, incoming) {
+    const result = [...existing];
+
+    for (const text of incoming) {
+        const normalized = normalizeMemory(text);
+
+        if (!normalized) continue;
+
+        const duplicate = result.some(memory => {
+            const old = normalizeMemory(memory.text);
+            return old === normalized ||
+                old.includes(normalized) ||
+                normalized.includes(old);
+        });
+
+        if (!duplicate) {
+            result.push({
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                text,
+                date: new Date().toISOString(),
+            });
+        }
+    }
+
+    return result;
+}
+
+async function generateAnalysis(data, messages) {
+    const existing = data.memories
+        .map(memory => `- ${memory.text}`)
+        .join('\n');
+
+    const history = formatMessages(messages);
+
+    const prompt = `
+Ты помощник системы долговременной памяти.
+
+Твоя задача — выделить действительно важные события,
+факты и изменения в отношениях персонажей из переданного фрагмента истории.
+
+Уже сохранённые воспоминания:
+${existing || 'Пока нет.'}
+
+Новый фрагмент истории:
+${history}
+
+Правила:
+- Не выдумывай факты.
+- Не сохраняй обычные реплики и мелкие бытовые действия.
+- Сохраняй важные события, договорённости, изменения отношений,
+  особенности персонажей и значимые детали сюжета.
+- Учитывай уже сохранённые воспоминания и не повторяй их.
+- Если новое событие уточняет старое, сформулируй обновлённый вариант.
+- Пиши кратко, на русском языке.
+- Каждое воспоминание размещай отдельной строкой с символом "-".
+- Не добавляй вступлений и объяснений.
+- Если важных новых воспоминаний нет, ответь строго:
+NO_IMPORTANT_MEMORIES
+`;
+
+    const request = data.context.generateRaw({
+        prompt,
+        responseLength: 350,
+    });
+
+    generationPending = true;
+
+    request.then(
+        () => { generationPending = false; },
+        () => { generationPending = false; }
+    );
+
+    let timeoutId;
+    let timedOut = false;
+
+    const timeout = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => {
+            timedOut = true;
+            reject(new Error('MEMORY_TIMEOUT'));
+        }, REQUEST_TIMEOUT);
+    });
+
+    try {
+        const result = await Promise.race([request, timeout]);
+
+        if (timedOut) {
+            throw new Error('MEMORY_TIMEOUT');
+        }
+
+        return String(result ?? '').trim();
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+async function processQueue(force = false) {
+    if (processing) return;
+
+    if (generationPending) {
+        showStatus('Предыдущий запрос ещё выполняется. Попробуй позже.');
+        return;
+    }
+
+    const data = getChatData();
+
+    if (!data || !data.chat.length) {
+        showStatus('Сначала открой чат с сообщениями.');
+        return;
+    }
+
+    if (!force && !data.settings.enabled) return;
+
+    const button = panel?.querySelector('#stm-test-ai');
+    const resultBox = panel?.querySelector('#stm-ai-result');
+
+    processing = true;
+
+    if (button) button.disabled = true;
+
+    let completed = 0;
+
+    try {
+        while (true) {
+            const current = getChatData();
+
+            if (!current || current.chat !== data.chat) {
+                break;
+            }
+
+            const settings = current.settings;
+            const start = settings.processedThrough;
+            const total = current.chat.length;
+            const initial = !settings.initialScanComplete;
+            const pending = total - start;
+
+            if (pending <= 0) {
+                settings.initialScanComplete = true;
+                await saveMemories();
+                break;
+            }
+
+            if (!initial && !force && pending < settings.interval) {
+                break;
+            }
+
+            const end = Math.min(
+                total,
+                start + settings.interval
+            );
+
+            const chunk = current.chat.slice(start, end);
+
+            showStatus(
+                initial
+                    ? `Первичный анализ истории: ${start + 1}–${end} из ${total}...`
+                    : `Анализ новых сообщений: ${start + 1}–${end}...`
+            );
+
+            if (resultBox) {
+                resultBox.textContent = 'ИИ анализирует историю чата...';
+            }
+
+            const answer = await generateAnalysis(current, chunk);
+
+            const latest = getChatData();
+
+            if (!latest || latest.chat !== data.chat) {
+                break;
+            }
+
+            const extracted = parseMemories(answer);
+
+            latest.memories = mergeMemories(
+                latest.memories,
+                extracted
+            );
+
+            latest.settings.processedThrough = end;
+
+            if (end >= latest.chat.length) {
+                latest.settings.initialScanComplete = true;
+            }
+
+            await saveMemories();
+
+            completed += chunk.length;
+
+            if (resultBox) {
+                resultBox.textContent = extracted.length
+                    ? `Найдено новых воспоминаний: ${extracted.length}\n\n${extracted.join('\n')}`
+                    : 'В этом фрагменте новых важных воспоминаний не найдено.';
+            }
+
+            renderMemories();
+
+            if (!force && latest.settings.initialScanComplete) {
+                const remaining =
+                    latest.chat.length - latest.settings.processedThrough;
+
+                if (remaining < latest.settings.interval) break;
+            }
+
+            if (force && latest.settings.processedThrough >= latest.chat.length) {
+                break;
+            }
+        }
+
+        const latest = getChatData();
+
+        if (latest) {
+            const remaining =
+                latest.chat.length - latest.settings.processedThrough;
+
+            showStatus(
+                remaining > 0
+                    ? `Готово. В очереди осталось сообщений: ${remaining}.`
+                    : `Анализ завершён. Обработано сообщений: ${completed}. 💙`
+            );
+        }
+    } catch (error) {
+        console.error(`[${MODULE_NAME}] Analysis failed:`, error);
+
+        if (error.message === 'MEMORY_TIMEOUT') {
+            showStatus('Ошибка: время ожидания истекло (90 секунд). Попробуй позже.');
+            if (resultBox) {
+                resultBox.textContent =
+                    'Модель не ответила за 90 секунд. Необработанные сообщения сохранены в очереди.';
+            }
+        } else {
+            showStatus('Ошибка анализа. Необработанные сообщения сохранены в очереди.');
+            if (resultBox) {
+                resultBox.textContent = 'Не удалось получить ответ от модели.';
+            }
+        }
+    } finally {
+        processing = false;
+
+        if (button) button.disabled = false;
+    }
+}
+
+function onNewMessage() {
+    const data = getChatData();
+    if (!data || !data.settings.enabled) return;
+
+    const pending =
+        data.chat.length - data.settings.processedThrough;
+
+    if (!data.settings.initialScanComplete || pending >= data.settings.interval) {
+        processQueue(false);
     }
 }
 
@@ -269,10 +590,22 @@ function init() {
     createPanel();
 
     if (context.eventSource && context.event_types) {
-        context.eventSource.on(
-            context.event_types.CHAT_CHANGED,
-            refreshPanel
-        );
+        const events = context.event_types;
+
+        if (events.CHAT_CHANGED) {
+            context.eventSource.on(events.CHAT_CHANGED, () => {
+                refreshPanel();
+                processQueue(false);
+            });
+        }
+
+        if (events.MESSAGE_SENT) {
+            context.eventSource.on(events.MESSAGE_SENT, onNewMessage);
+        }
+
+        if (events.MESSAGE_RECEIVED) {
+            context.eventSource.on(events.MESSAGE_RECEIVED, onNewMessage);
+        }
     }
 
     console.log(`[${MODULE_NAME}] Extension loaded.`);
