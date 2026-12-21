@@ -101,9 +101,63 @@ function createPanel() {
     refreshPanel();
 }
 
-function showStatus(message) {
-    const status = panel?.querySelector('#stm-status');
-    if (status) status.textContent = message;
+
+async function testAI() {
+    const button = panel?.querySelector('#stm-test-ai');
+    const resultBox = panel?.querySelector('#stm-ai-result');
+
+    const context = SillyTavern.getContext();
+
+    if (!context.chat || context.chat.length === 0) {
+        showStatus('Сначала открой чат с сообщениями.');
+        return;
+    }
+
+    if (typeof context.generateQuietPrompt !== 'function') {
+        showStatus('Функция фоновой генерации недоступна.');
+        return;
+    }
+
+    button.disabled = true;
+    resultBox.textContent = 'ИИ анализирует историю чата...';
+    showStatus('Отправляю запрос выбранной модели...');
+
+    try {
+        const result = await context.generateQuietPrompt({
+            quietPrompt: `
+Ты помощник системы долговременной памяти.
+
+Проанализируй историю чата выше.
+
+Выдели до трёх действительно важных событий,
+фактов или изменений в отношениях персонажей.
+
+Не выдумывай информацию.
+Не пересказывай обычные реплики.
+Пиши кратко на русском языке.
+
+Если важных событий нет, так и скажи.
+Верни только результат анализа.
+            `,
+            responseLength: 180,
+            quietName: 'SillyTavern Memories',
+            removeReasoning: true,
+        });
+
+        const answer = String(result ?? '').trim();
+
+        resultBox.textContent = answer || 'Модель вернула пустой ответ.';
+
+        showStatus('Проверка завершена. Память не изменена! 💙');
+
+    } catch (error) {
+        console.error(`[${MODULE_NAME}] AI test failed:`, error);
+
+        resultBox.textContent = 'Не удалось получить ответ от модели.';
+        showStatus('Ошибка анализа. Проверь консоль.');
+    } finally {
+        button.disabled = false;
+    }
 }
 
 function renderMemories() {
