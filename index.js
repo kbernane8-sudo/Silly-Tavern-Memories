@@ -95,7 +95,7 @@ function createPanel() {
 
     container.appendChild(panel);
 
-    panel.querySelector('#stm-add-memory')
+    panel.querySelector('#stm-test-ai')
         .addEventListener('click', testAI);
 
     refreshPanel();
