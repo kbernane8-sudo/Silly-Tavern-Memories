@@ -96,7 +96,7 @@ function createPanel() {
     container.appendChild(panel);
 
     panel.querySelector('#stm-add-memory')
-        .addEventListener('click', addMemory);
+        .addEventListener('click', testAI);
 
     refreshPanel();
 }
