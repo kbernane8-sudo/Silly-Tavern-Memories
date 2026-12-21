@@ -22,15 +22,13 @@ function getChatData() {
 }
 
 async function saveMemories() {
-    const { chatMetadata, saveMetadata, chat } = SillyTavern.getContext();
+    const data = getChatData();
 
-    if (!chatMetadata || !chat) {
+    if (!data) {
         return false;
     }
 
-    if (!Array.isArray(chatMetadata[DATA_KEY])) {
-        chatMetadata[DATA_KEY] = [];
-    }
+    const { saveMetadata } = data.context;
 
     await saveMetadata();
     return true;
