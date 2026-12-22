@@ -1,4 +1,4 @@
-import { getCurrentChatId } from '../../../script.js';
+
 import { getCurrentChatId } from '../../../script.js';
 import { selected_group } from '../../group-chats.js';
 const MODULE_NAME = 'SillyTavernMemories';
