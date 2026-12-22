@@ -1,4 +1,4 @@
-
+import { getCurrentChatId } from '../../../script.js';
 const MODULE_NAME = 'SillyTavernMemories';
 const DATA_KEY = 'silly_tavern_memories';
 const AUTO_KEY = 'silly_tavern_memories_auto';
