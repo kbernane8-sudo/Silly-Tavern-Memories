@@ -1,4 +1,6 @@
 import { getCurrentChatId } from '../../../script.js';
+import { getCurrentChatId } from '../../../script.js';
+import { selected_group } from '../../group-chats.js';
 const MODULE_NAME = 'SillyTavernMemories';
 const DATA_KEY = 'silly_tavern_memories';
 const AUTO_KEY = 'silly_tavern_memories_auto';
@@ -12,7 +14,15 @@ const REQUEST_TIMEOUT = 90000;
 let panel = null;
 let processing = false;
 let generationPending = false;
+function getMemoryChatKey() {
+    const chatId = getCurrentChatId();
 
+    if (!chatId) return null;
+
+    return selected_group
+        ? `group:${selected_group}:${chatId}`
+        : `character:${chatId}`;
+}
 function getChatData() {
     const context = SillyTavern.getContext();
 
