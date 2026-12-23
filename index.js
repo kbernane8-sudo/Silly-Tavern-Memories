@@ -138,6 +138,56 @@ async function migrateMemoriesToStorage() {
 
     return true;
 }
+async function migrateMemoriesToStorage(data, chatKey) {
+    if (!data || !chatKey) return false;
+
+    const migrationKey = `${chatKey}:__migration_complete__`;
+
+    const migration = await memoryStorage.getItem(migrationKey);
+
+    if (migration?.completed) {
+        return true;
+    }
+
+    const legacyMemories = [...data.memories];
+    let savedCount = 0;
+
+    for (const memory of legacyMemories) {
+        if (
+            !memory?.id ||
+            typeof memory.text !== 'string' ||
+            !memory.text.trim()
+        ) {
+            throw new Error('Invalid memory during migration.');
+        }
+
+        const storageKey = `${chatKey}:${memory.id}`;
+
+        await memoryStorage.setItem(storageKey, memory);
+
+        const saved = await memoryStorage.getItem(storageKey);
+
+        if (
+            !saved ||
+            saved.id !== memory.id ||
+            saved.text !== memory.text
+        ) {
+            throw new Error(
+                `Memory verification failed: ${memory.id}`
+            );
+        }
+
+        savedCount++;
+    }
+
+    await memoryStorage.setItem(migrationKey, {
+        completed: true,
+        count: savedCount,
+        migratedAt: new Date().toISOString(),
+    });
+
+    return true;
+}
 async function ensureMemoriesMigrated() {
     const chatKey = getMemoryChatKey();
 
