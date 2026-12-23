@@ -138,6 +138,31 @@ async function migrateMemoriesToStorage() {
 
     return true;
 }
+async function ensureMemoriesMigrated() {
+    const chatKey = getMemoryChatKey();
+
+    if (!chatKey) return false;
+
+    if (
+        migrationReady &&
+        migrationChatKey === chatKey
+    ) {
+        return true;
+    }
+
+    migrationReady = false;
+    migrationChatKey = chatKey;
+
+    const success = await migrateMemoriesToStorage();
+
+    if (getMemoryChatKey() !== chatKey) {
+        return false;
+    }
+
+    migrationReady = success;
+
+    return success;
+}
 async function saveMemories() {
     const data = getChatData();
     if (!data) return false;
