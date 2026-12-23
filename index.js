@@ -662,7 +662,14 @@ if (!force && !data.settings.enabled) return;
     let completed = 0;
 
     try {
-        while (true) {
+    const migrated = await ensureMemoriesMigrated();
+
+    if (!migrated || getMemoryChatKey() !== chatKey) {
+        showStatus('Не удалось подготовить хранилище памяти.');
+        return;
+    }
+
+    while (true) {
             const current = getChatData();
 
             if (!current || current.chat !== data.chat) {
