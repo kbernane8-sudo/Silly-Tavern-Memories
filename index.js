@@ -420,6 +420,7 @@ function refreshPanel() {
     showStatus(`Воспоминаний: ${data.memories.length}`);
 }
 
+
 async function addMemory() {
     const input = panel?.querySelector('#stm-new-memory');
     const text = input?.value.trim();
@@ -429,22 +430,41 @@ async function addMemory() {
         return;
     }
 
-    const data = getChatData();
-    if (!data) {
+    const chatKey = getMemoryChatKey();
+
+    if (!chatKey) {
         showStatus('Сначала открой чат.');
         return;
     }
 
-    data.memories.push({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        text,
-        date: new Date().toISOString(),
-    });
-
     try {
-        await saveMemories();
+        const migrated = await ensureMemoriesMigrated();
+
+        if (!migrated || getMemoryChatKey() !== chatKey) {
+            showStatus('Не удалось подготовить хранилище.');
+            return;
+        }
+
+        const memory = {
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            text,
+            date: new Date().toISOString(),
+        };
+
+        const storageKey = `${chatKey}:${memory.id}`;
+
+        await memoryStorage.setItem(storageKey, memory);
+
+        const saved = await memoryStorage.getItem(storageKey);
+
+        if (!saved || saved.id !== memory.id) {
+            throw new Error('Memory save verification failed.');
+        }
+
+        if (getMemoryChatKey() !== chatKey) return;
+
         input.value = '';
-        renderMemories();
+        await renderMemories();
         showStatus('Воспоминание сохранено! 💙');
     } catch (error) {
         console.error(`[${MODULE_NAME}] Save failed:`, error);
@@ -452,24 +472,34 @@ async function addMemory() {
     }
 }
 
-async function deleteMemory(index) {
-    const data = getChatData();
-    if (!data || !data.memories[index]) return;
+async function deleteMemory(memoryId) {
+    const chatKey = getMemoryChatKey();
+
+    if (!chatKey || !memoryId) return;
 
     if (!confirm('Удалить это воспоминание?')) return;
 
-    data.memories.splice(index, 1);
-
     try {
-        await saveMemories();
-        renderMemories();
+        const migrated = await ensureMemoriesMigrated();
+
+        if (!migrated || getMemoryChatKey() !== chatKey) {
+            showStatus('Не удалось подготовить хранилище.');
+            return;
+        }
+
+        const storageKey = `${chatKey}:${memoryId}`;
+
+        await memoryStorage.removeItem(storageKey);
+
+        if (getMemoryChatKey() !== chatKey) return;
+
+        await renderMemories();
         showStatus('Воспоминание удалено.');
     } catch (error) {
         console.error(`[${MODULE_NAME}] Delete failed:`, error);
-        showStatus('Не удалось сохранить изменения.');
+        showStatus('Не удалось удалить воспоминание.');
     }
 }
-
 function formatMessages(messages) {
     return messages.map((message) => {
         const role = message.is_user ? 'Пользователь' : 'Персонаж';
