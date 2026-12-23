@@ -561,8 +561,8 @@ function mergeMemories(existing, incoming) {
     return result;
 }
 
-async function generateAnalysis(data, messages) {
-    const existing = data.memories
+async function generateAnalysis(data, messages, storedMemories) {
+    const existing = storedMemories
         .map(memory => `- ${memory.text}`)
         .join('\n');
 
@@ -709,7 +709,17 @@ if (!force && !data.settings.enabled) return;
                 resultBox.textContent = 'ИИ анализирует историю чата...';
             }
 
-            const answer = await generateAnalysis(current, chunk);
+            const storedMemories = await getStoredMemories(chatKey);
+
+if (getMemoryChatKey() !== chatKey) {
+    break;
+}
+
+const answer = await generateAnalysis(
+    current,
+    chunk,
+    storedMemories
+);
 
             const latest = getChatData();
 
@@ -718,12 +728,6 @@ if (!force && !data.settings.enabled) return;
             }
 
             const extracted = parseMemories(answer);
-
-if (getMemoryChatKey() !== chatKey) {
-    break;
-}
-
-const storedMemories = await getStoredMemories(chatKey);
 
 if (getMemoryChatKey() !== chatKey) {
     break;
