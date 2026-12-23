@@ -639,13 +639,19 @@ async function processQueue(force = false) {
 
     const data = getChatData();
 
-    if (!data || !data.chat.length) {
-        showStatus('Сначала открой чат с сообщениями.');
-        return;
-    }
+if (!data || !data.chat.length) {
+    showStatus('Сначала открой чат с сообщениями.');
+    return;
+}
 
-    if (!force && !data.settings.enabled) return;
+const chatKey = getMemoryChatKey();
 
+if (!chatKey) {
+    showStatus('Не удалось определить текущий чат.');
+    return;
+}
+
+if (!force && !data.settings.enabled) return;
     const button = panel?.querySelector('#stm-test-ai');
     const resultBox = panel?.querySelector('#stm-ai-result');
 
