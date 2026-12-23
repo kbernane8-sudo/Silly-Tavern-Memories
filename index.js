@@ -136,9 +136,10 @@ async function migrateMemoriesToStorage(data, chatKey) {
     return true;
 }
 async function ensureMemoriesMigrated() {
+    const data = getChatData();
     const chatKey = getMemoryChatKey();
 
-    if (!chatKey) return false;
+    if (!data || !chatKey) return false;
 
     if (
         migrationReady &&
@@ -150,9 +151,15 @@ async function ensureMemoriesMigrated() {
     migrationReady = false;
     migrationChatKey = chatKey;
 
-    const success = await migrateMemoriesToStorage();
+    const success = await migrateMemoriesToStorage(data, chatKey);
 
-    if (getMemoryChatKey() !== chatKey) {
+    const latest = getChatData();
+
+    if (
+        getMemoryChatKey() !== chatKey ||
+        !latest ||
+        latest.chat !== data.chat
+    ) {
         return false;
     }
 
