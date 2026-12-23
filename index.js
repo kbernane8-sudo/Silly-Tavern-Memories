@@ -43,9 +43,7 @@ async function saveStoredMemory(memory) {
 async function deleteStoredMemory(memoryId) {
     const chatKey = getMemoryChatKey();
 
-    if (!chatKey || !memoryId) {
-        return false;
-    }
+    if (!chatKey || !memoryId) return false;
 
     const storageKey = `${chatKey}:${memoryId}`;
 
