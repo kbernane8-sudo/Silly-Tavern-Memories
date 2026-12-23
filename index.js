@@ -23,6 +23,7 @@ function getMemoryChatKey() {
         ? `group:${selected_group}:${chatId}`
         : `character:${chatId}`;
 }
+
 async function saveStoredMemory(memory) {
     const chatKey = getMemoryChatKey();
 
@@ -50,6 +51,7 @@ async function deleteStoredMemory(memoryId) {
 
     return true;
 }
+
 function getChatData() {
     const context = SillyTavern.getContext();
 
