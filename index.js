@@ -719,18 +719,69 @@ if (!force && !data.settings.enabled) return;
 
             const extracted = parseMemories(answer);
 
-            latest.memories = mergeMemories(
-                latest.memories,
-                extracted
-            );
+if (getMemoryChatKey() !== chatKey) {
+    break;
+}
 
-            latest.settings.processedThrough = end;
+const storedMemories = await getStoredMemories(chatKey);
 
-            if (end >= latest.chat.length) {
-                latest.settings.initialScanComplete = true;
-            }
+if (getMemoryChatKey() !== chatKey) {
+    break;
+}
 
-            await saveMemories();
+const mergedMemories = mergeMemories(
+    storedMemories,
+    extracted
+);
+
+const newMemories = mergedMemories.filter(memory =>
+    !storedMemories.some(old => old.id === memory.id)
+);
+
+for (const memory of newMemories) {
+    const storageKey = `${chatKey}:${memory.id}`;
+
+    await memoryStorage.setItem(storageKey, memory);
+
+    const saved = await memoryStorage.getItem(storageKey);
+
+    if (
+        !saved ||
+        saved.id !== memory.id ||
+        saved.text !== memory.text
+    ) {
+        throw new Error(
+            `Memory save verification failed: ${memory.id}`
+        );
+    }
+}
+
+if (getMemoryChatKey() !== chatKey) {
+    break;
+}
+
+const previousProcessedThrough =
+    latest.settings.processedThrough;
+
+const previousInitialScanComplete =
+    latest.settings.initialScanComplete;
+
+latest.memories = mergedMemories;
+latest.settings.processedThrough = end;
+
+if (end >= latest.chat.length) {
+    latest.settings.initialScanComplete = true;
+}
+
+try {
+    await saveMemories();
+} catch (error) {
+    latest.settings.processedThrough = previousProcessedThrough;
+    latest.settings.initialScanComplete =
+        previousInitialScanComplete;
+
+    throw error;
+}
 
             completed += chunk.length;
 
