@@ -342,43 +342,62 @@ async function updateSettings() {
     }
 }
 
-function renderMemories() {
+async function renderMemories() {
     const list = panel?.querySelector('#stm-memory-list');
     if (!list) return;
 
     list.replaceChildren();
 
     const data = getChatData();
-    if (!data) return;
+    const chatKey = getMemoryChatKey();
 
-    if (data.memories.length === 0) {
-        const empty = document.createElement('p');
-        empty.textContent = 'Пока воспоминаний нет.';
-        list.appendChild(empty);
-        return;
+    if (!data || !chatKey) return;
+
+    try {
+        const migrated = await ensureMemoriesMigrated();
+
+        if (!migrated || getMemoryChatKey() !== chatKey) {
+            return;
+        }
+
+        const memories = await getStoredMemories(chatKey);
+
+        if (getMemoryChatKey() !== chatKey) return;
+
+        if (memories.length === 0) {
+            const empty = document.createElement('p');
+            empty.textContent = 'Пока воспоминаний нет.';
+            list.appendChild(empty);
+            return;
+        }
+
+        memories.forEach((memory) => {
+            const card = document.createElement('div');
+            card.className = 'stm-memory-card';
+
+            const text = document.createElement('p');
+            text.textContent = memory.text;
+
+            const date = document.createElement('small');
+            date.textContent = memory.date
+                ? new Date(memory.date).toLocaleString()
+                : '';
+
+            const remove = document.createElement('button');
+            remove.className = 'menu_button';
+            remove.textContent = 'Удалить';
+
+            remove.addEventListener('click', () => {
+                deleteMemory(memory.id);
+            });
+
+            card.append(text, date, remove);
+            list.appendChild(card);
+        });
+    } catch (error) {
+        console.error(`[${MODULE_NAME}] Memory loading failed:`, error);
+        showStatus('Не удалось загрузить воспоминания.');
     }
-
-    data.memories.forEach((memory, index) => {
-        const card = document.createElement('div');
-        card.className = 'stm-memory-card';
-
-        const text = document.createElement('p');
-        text.textContent = memory.text;
-
-        const date = document.createElement('small');
-        date.textContent = memory.date
-            ? new Date(memory.date).toLocaleString()
-            : '';
-
-        const remove = document.createElement('button');
-        remove.className = 'menu_button';
-        remove.textContent = 'Удалить';
-
-        remove.addEventListener('click', () => deleteMemory(index));
-
-        card.append(text, date, remove);
-        list.appendChild(card);
-    });
 }
 
 function refreshPanel() {
