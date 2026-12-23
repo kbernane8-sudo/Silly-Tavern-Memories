@@ -14,6 +14,8 @@ const REQUEST_TIMEOUT = 90000;
 let panel = null;
 let processing = false;
 let generationPending = false;
+let migrationReady = false;
+let migrationChatKey = null;
 function getMemoryChatKey() {
     const chatId = getCurrentChatId();
 
