@@ -1,12 +1,13 @@
 import { getCurrentChatId } from '../../../script.js';
+import { localforage } from '../../../lib.js';
 import { selected_group } from '../../group-chats.js';
 const MODULE_NAME = 'SillyTavernMemories';
 const DATA_KEY = 'silly_tavern_memories';
 const AUTO_KEY = 'silly_tavern_memories_auto';
-const memoryStorage = window.localforage?.createInstance({
+const memoryStorage = localforage.createInstance({
     name: 'SillyTavern_Memories',
     storeName: 'memories',
-}) ?? null;
+});
 const DEFAULT_INTERVAL = 20;
 const REQUEST_TIMEOUT = 90000;
 
