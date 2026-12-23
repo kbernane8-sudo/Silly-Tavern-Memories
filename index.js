@@ -23,6 +23,33 @@ function getMemoryChatKey() {
         ? `group:${selected_group}:${chatId}`
         : `character:${chatId}`;
 }
+async function saveStoredMemory(memory) {
+    const chatKey = getMemoryChatKey();
+
+    if (!chatKey || !memory?.id || !memory?.text) {
+        return false;
+    }
+
+    const storageKey = `${chatKey}:${memory.id}`;
+
+    await memoryStorage.setItem(storageKey, memory);
+
+    return true;
+}
+
+async function deleteStoredMemory(memoryId) {
+    const chatKey = getMemoryChatKey();
+
+    if (!chatKey || !memoryId) {
+        return false;
+    }
+
+    const storageKey = `${chatKey}:${memoryId}`;
+
+    await memoryStorage.removeItem(storageKey);
+
+    return true;
+}
 function getChatData() {
     const context = SillyTavern.getContext();
 
