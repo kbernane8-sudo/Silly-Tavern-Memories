@@ -42,6 +42,30 @@ async function saveStoredMemory(memory) {
 }
 
 async function deleteStoredMemory(memoryId) {
+    async function getStoredMemories(chatKey) {
+    if (!chatKey) return [];
+
+    const prefix = `${chatKey}:`;
+    const migrationKey = `${chatKey}:__migration_complete__`;
+    const memories = [];
+
+    await memoryStorage.iterate((memory, key) => {
+        if (
+            key === migrationKey ||
+            !key.startsWith(prefix) ||
+            !memory?.id ||
+            typeof memory.text !== 'string'
+        ) {
+            return;
+        }
+
+        memories.push(memory);
+    });
+
+    return memories.sort((a, b) => {
+        return new Date(a.date || 0) - new Date(b.date || 0);
+    });
+    }
     const chatKey = getMemoryChatKey();
 
     if (!chatKey || !memoryId) {
