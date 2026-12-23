@@ -40,9 +40,21 @@ async function saveStoredMemory(memory) {
 
     return true;
 }
-
 async function deleteStoredMemory(memoryId) {
-    async function getStoredMemories(chatKey) {
+    const chatKey = getMemoryChatKey();
+
+    if (!chatKey || !memoryId) {
+        return false;
+    }
+
+    const storageKey = `${chatKey}:${memoryId}`;
+
+    await memoryStorage.removeItem(storageKey);
+
+    return true;
+}
+
+async function getStoredMemories(chatKey) {
     if (!chatKey) return [];
 
     const prefix = `${chatKey}:`;
@@ -65,18 +77,6 @@ async function deleteStoredMemory(memoryId) {
     return memories.sort((a, b) => {
         return new Date(a.date || 0) - new Date(b.date || 0);
     });
-    }
-    const chatKey = getMemoryChatKey();
-
-    if (!chatKey || !memoryId) {
-        return false;
-    }
-
-    const storageKey = `${chatKey}:${memoryId}`;
-
-    await memoryStorage.removeItem(storageKey);
-
-    return true;
 }
 
 function getChatData() {
