@@ -16,6 +16,7 @@ let processing = false;
 let generationPending = false;
 let migrationReady = false;
 let migrationChatKey = null;
+const migrationPromises = new Map();
 function getMemoryChatKey() {
     const chatId = getCurrentChatId();
 
@@ -141,31 +142,37 @@ async function ensureMemoriesMigrated() {
 
     if (!data || !chatKey) return false;
 
-    if (
-        migrationReady &&
-        migrationChatKey === chatKey
-    ) {
-        return true;
+    if (migrationPromises.has(chatKey)) {
+        return await migrationPromises.get(chatKey);
     }
 
-    migrationReady = false;
-    migrationChatKey = chatKey;
+    const migrationPromise = (async () => {
+        const success = await migrateMemoriesToStorage(data, chatKey);
+        const latest = getChatData();
 
-    const success = await migrateMemoriesToStorage(data, chatKey);
+        if (
+            getMemoryChatKey() !== chatKey ||
+            !latest ||
+            latest.chat !== data.chat
+        ) {
+            return false;
+        }
 
-    const latest = getChatData();
+        migrationReady = success;
+        migrationChatKey = chatKey;
 
-    if (
-        getMemoryChatKey() !== chatKey ||
-        !latest ||
-        latest.chat !== data.chat
-    ) {
-        return false;
+        return success;
+    })();
+
+    migrationPromises.set(chatKey, migrationPromise);
+
+    try {
+        return await migrationPromise;
+    } finally {
+        if (migrationPromises.get(chatKey) === migrationPromise) {
+            migrationPromises.delete(chatKey);
+        }
     }
-
-    migrationReady = success;
-
-    return success;
 }
 async function saveMemories() {
     const data = getChatData();
