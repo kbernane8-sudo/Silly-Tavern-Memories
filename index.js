@@ -563,9 +563,10 @@ function mergeMemories(existing, incoming) {
 
 async function generateAnalysis(data, messages, storedMemories) {
     const existing = storedMemories
-        .map(memory => `- ${memory.text}`)
-        .join('\n');
-
+    .map(memory =>
+        `- ID: ${memory.id}\n  Текст: ${memory.text}`
+    )
+    .join('\n');
     const history = formatMessages(messages);
 
     const prompt = `
