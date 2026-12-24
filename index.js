@@ -1,914 +1,1671 @@
+
 import { getCurrentChatId } from '../../../script.js';
 import { localforage } from '../../../lib.js';
 import { selected_group } from '../../group-chats.js';
-const MODULE_NAME = 'SillyTavernMemories';
-const DATA_KEY = 'silly_tavern_memories';
-const AUTO_KEY = 'silly_tavern_memories_auto';
-const memoryStorage = localforage.createInstance({
-    name: 'SillyTavern_Memories',
-    storeName: 'memories',
-});
-const DEFAULT_INTERVAL = 20;
-const REQUEST_TIMEOUT = 90000;
 
-let panel = null;
+const MODULE_NAME = 'SillyTavernMemories';
+
+const DATA_KEY = 'silly_tavern_memories';
+const SETTINGS_KEY = 'silly_tavern_memories_settings';
+
+const STORAGE_NAME = 'SillyTavern_Memories';
+const STORAGE_STORE = 'memories';
+
+const TARGET_MEMORY_CAPACITY = 10_000_000;
+
+const MIN_MEMORIES_PER_ANALYSIS = 100;
+const MAX_MEMORIES_PER_ANALYSIS = 1000;
+
+const INDEX_VERSION = 1;
+const TOKEN_POSTING_PAGE_SIZE = 256;
+
+const DEFAULT_SETTINGS = {
+    enabled: false,
+    interval: 20,
+    processedThrough: 0,
+    initialScanComplete: false,
+};
+
+const memoryStorage = localforage.createInstance({
+    name: STORAGE_NAME,
+    storeName: STORAGE_STORE,
+});
+
 let processing = false;
 let generationPending = false;
 let migrationReady = false;
+
 let migrationChatKey = null;
+
 const migrationPromises = new Map();
-function getMemoryChatKey() {
+
+let extensionContext = null;
+let panelElement = null;
+
+let currentChatKey = null;
+
+let statusTimeout = null;
+
+function getCurrentStorageKey() {
     const chatId = getCurrentChatId();
 
-    if (!chatId) return null;
-
-    return selected_group
-        ? `group:${selected_group}:${chatId}`
-        : `character:${chatId}`;
-}
-
-async function saveStoredMemory(memory) {
-    const chatKey = getMemoryChatKey();
-
-    if (!chatKey || !memory?.id || !memory?.text) {
-        return false;
+    if (!chatId) {
+        return null;
     }
 
-    const storageKey = `${chatKey}:${memory.id}`;
+    if (selected_group) {
+        return `group:${selected_group}:${chatId}`;
+    }
 
-    await memoryStorage.setItem(storageKey, memory);
-
-    return true;
-}
-async function deleteStoredMemory(memoryId) {
-    const chatKey = getMemoryChatKey();
-
-    if (!chatKey || !memoryId) return false;
-
-    const storageKey = `${chatKey}:${memoryId}`;
-
-    await memoryStorage.removeItem(storageKey);
-
-    return true;
+    return `character:${chatId}`;
 }
 
-async function getStoredMemories(chatKey) {
+function getChatPrefix(chatKey) {
+    return `chat:${chatKey}:`;
+}
+
+function getMemoryKey(chatKey, memoryId) {
+    return `${getChatPrefix(chatKey)}memory:${memoryId}`;
+}
+
+function getSettingsKey(chatKey) {
+    return `${getChatPrefix(chatKey)}settings`;
+}
+
+function getMigrationKey(chatKey) {
+    return `${getChatPrefix(chatKey)}migration_complete`;
+}
+
+function getIndexMetaKey(chatKey) {
+    return `${getChatPrefix(chatKey)}index:meta`;
+}
+
+function getTokenMetaKey(chatKey, token) {
+    return `${getChatPrefix(chatKey)}index:token:${token}`;
+}
+
+function getTokenPageKey(chatKey, token, page) {
+    return `${getChatPrefix(chatKey)}index:${token}:page:${page}`;
+}
+
+function createMemoryId() {
+    return `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function normalizeText(value) {
+    if (typeof value !== 'string') {
+        return '';
+    }
+
+    return value
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function normalizeToken(value) {
+    return normalizeText(value)
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+function getTokens(text) {
+    const words = normalizeText(text)
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(word => word.length >= 2);
+
+    return [...new Set(words)];
+}
+
+function createDefaultSettings() {
+    return { ...DEFAULT_SETTINGS };
+}
+
+async function getChatSettings(chatKey) {
+    const key = getSettingsKey(chatKey);
+    const saved = await memoryStorage.getItem(key);
+
+    if (!saved || typeof saved !== 'object') {
+        return createDefaultSettings();
+    }
+
+    return {
+        ...createDefaultSettings(),
+        ...saved,
+    };
+}
+
+async function saveChatSettings(chatKey, settings) {
+    if (!chatKey) return;
+
+    await memoryStorage.setItem(
+        getSettingsKey(chatKey),
+        settings,
+    );
+}
+
+async function getStoredMemory(chatKey, memoryId) {
+    if (!chatKey || !memoryId) return null;
+
+    return await memoryStorage.getItem(
+        getMemoryKey(chatKey, memoryId),
+    );
+}
+
+async function saveStoredMemory(chatKey, memory) {
+    if (!chatKey || !memory || !memory.id) {
+        throw new Error('Невозможно сохранить воспоминание.');
+    }
+
+    const normalized = {
+        ...memory,
+        id: String(memory.id),
+        text: normalizeText(memory.text),
+        updatedAt: Date.now(),
+    };
+
+    if (!normalized.text) {
+        throw new Error('Текст воспоминания пуст.');
+    }
+
+    await memoryStorage.setItem(
+        getMemoryKey(chatKey, normalized.id),
+        normalized,
+    );
+
+    return normalized;
+}
+
+async function deleteStoredMemory(chatKey, memoryId) {
+    if (!chatKey || !memoryId) return;
+
+    await memoryStorage.removeItem(
+        getMemoryKey(chatKey, memoryId),
+    );
+}
+
+async function getStoredMemoryCount(chatKey) {
+    if (!chatKey) return 0;
+
+    const prefix = `${getChatPrefix(chatKey)}memory:`;
+    let count = 0;
+
+    await memoryStorage.iterate((value, key) => {
+        if (
+            typeof key === 'string' &&
+            key.startsWith(prefix)
+        ) {
+            count++;
+        }
+    });
+
+    return count;
+}
+
+async function getStoredMemories(chatKey, limit = 100) {
     if (!chatKey) return [];
 
-    const prefix = `${chatKey}:`;
-    const migrationKey = `${chatKey}:__migration_complete__`;
+    const prefix = `${getChatPrefix(chatKey)}memory:`;
     const memories = [];
 
-    await memoryStorage.iterate((memory, key) => {
+    await memoryStorage.iterate((value, key) => {
         if (
-            key === migrationKey ||
-            !key.startsWith(prefix) ||
-            !memory?.id ||
-            typeof memory.text !== 'string'
+            typeof key !== 'string' ||
+            !key.startsWith(prefix)
         ) {
             return;
         }
 
-        memories.push(memory);
-    });
-
-    return memories.sort((a, b) => {
-        return new Date(a.date || 0) - new Date(b.date || 0);
-    });
-}
-
-function getChatData() {
-    const context = SillyTavern.getContext();
-
-    if (!context.chatMetadata || !context.chat) return null;
-
-    if (!Array.isArray(context.chatMetadata[DATA_KEY])) {
-        context.chatMetadata[DATA_KEY] = [];
-    }
-
-    if (!context.chatMetadata[AUTO_KEY]) {
-        context.chatMetadata[AUTO_KEY] = {
-            enabled: true,
-            interval: DEFAULT_INTERVAL,
-            processedThrough: 0,
-            initialScanComplete: false,
-        };
-    }
-
-    const settings = context.chatMetadata[AUTO_KEY];
-
-    if (typeof settings.enabled !== 'boolean') settings.enabled = true;
-    if (!Number.isFinite(settings.interval)) settings.interval = DEFAULT_INTERVAL;
-    if (!Number.isFinite(settings.processedThrough)) settings.processedThrough = 0;
-
-    return {
-        context,
-        memories: context.chatMetadata[DATA_KEY],
-        settings,
-        chat: context.chat,
-    };
-}
-async function migrateMemoriesToStorage(data, chatKey) {
-    if (!data || !chatKey) return false;
-
-    const migrationKey = `${chatKey}:__migration_complete__`;
-
-    const migration = await memoryStorage.getItem(migrationKey);
-
-    if (migration?.completed) {
-        return true;
-    }
-
-    const legacyMemories = [...data.memories];
-    let savedCount = 0;
-
-    for (const memory of legacyMemories) {
         if (
-            !memory?.id ||
-            typeof memory.text !== 'string' ||
-            !memory.text.trim()
+            value &&
+            typeof value === 'object' &&
+            value.id &&
+            value.text
         ) {
-            throw new Error('Invalid memory during migration.');
+            memories.push(value);
         }
-
-        const storageKey = `${chatKey}:${memory.id}`;
-
-        await memoryStorage.setItem(storageKey, memory);
-
-        const saved = await memoryStorage.getItem(storageKey);
-
-        if (
-            !saved ||
-            saved.id !== memory.id ||
-            saved.text !== memory.text
-        ) {
-            throw new Error(
-                `Memory verification failed: ${memory.id}`
-            );
-        }
-
-        savedCount++;
-    }
-
-    await memoryStorage.setItem(migrationKey, {
-        completed: true,
-        count: savedCount,
-        migratedAt: new Date().toISOString(),
     });
 
-    return true;
-}
-async function ensureMemoriesMigrated() {
-    const data = getChatData();
-    const chatKey = getMemoryChatKey();
+    memories.sort((a, b) => {
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
 
-    if (!data || !chatKey) return false;
+    return memories.slice(0, Math.max(0, limit));
+}
+
+async function getAllStoredMemories(chatKey) {
+    if (!chatKey) return [];
+
+    const prefix = `${getChatPrefix(chatKey)}memory:`;
+    const memories = [];
+
+    await memoryStorage.iterate((value, key) => {
+        if (
+            typeof key === 'string' &&
+            key.startsWith(prefix) &&
+            value &&
+            typeof value === 'object' &&
+            value.id &&
+            value.text
+        ) {
+            memories.push(value);
+        }
+    });
+
+    return memories;
+}
+
+function showStatus(message, duration = 5000) {
+    const status = document.getElementById(
+        `${MODULE_NAME}-status`,
+    );
+
+    if (!status) return;
+
+    status.textContent = message;
+    status.style.display = 'block';
+
+    if (statusTimeout) {
+        clearTimeout(statusTimeout);
+    }
+
+    if (duration > 0) {
+        statusTimeout = setTimeout(() => {
+            status.style.display = 'none';
+        }, duration);
+    }
+}
+
+function getLegacyChatData() {
+    const context = extensionContext;
+
+    if (!context || !context.chatMetadata) {
+        return null;
+    }
+
+    return context.chatMetadata[DATA_KEY] || null;
+}
+
+function getLegacyAutoSettings() {
+    const context = extensionContext;
+
+    if (!context || !context.chatMetadata) {
+        return null;
+    }
+
+    return context.chatMetadata[SETTINGS_KEY] || null;
+}
+
+async function migrateLegacyMemories(chatKey) {
+    if (!chatKey) return;
 
     if (migrationPromises.has(chatKey)) {
-        return await migrationPromises.get(chatKey);
+        return migrationPromises.get(chatKey);
     }
 
     const migrationPromise = (async () => {
-        const success = await migrateMemoriesToStorage(data, chatKey);
-        const latest = getChatData();
+        const migrationKey = getMigrationKey(chatKey);
+        const alreadyMigrated = await memoryStorage.getItem(
+            migrationKey,
+        );
 
-        if (
-            getMemoryChatKey() !== chatKey ||
-            !latest ||
-            latest.chat !== data.chat
-        ) {
-            return false;
+        if (alreadyMigrated) return;
+
+        const legacyData = getLegacyChatData();
+
+        if (!legacyData) {
+            await memoryStorage.setItem(migrationKey, true);
+            return;
         }
 
-        migrationReady = success;
-        migrationChatKey = chatKey;
+        const legacyMemories = Array.isArray(legacyData.memories)
+            ? legacyData.memories
+            : [];
 
-        return success;
+        for (const oldMemory of legacyMemories) {
+            if (
+                !oldMemory ||
+                typeof oldMemory.text !== 'string'
+            ) {
+                continue;
+            }
+
+            const text = normalizeText(oldMemory.text);
+
+            if (!text) continue;
+
+            const memory = {
+                id: oldMemory.id || createMemoryId(),
+                text,
+                createdAt: oldMemory.createdAt || Date.now(),
+                updatedAt: oldMemory.updatedAt || Date.now(),
+                source: oldMemory.source || 'migration',
+            };
+
+            await saveStoredMemory(chatKey, memory);
+            await addToSearchIndex(chatKey, memory);
+        }
+
+        const oldSettings = legacyData.settings ||
+            getLegacyAutoSettings();
+
+        if (oldSettings && typeof oldSettings === 'object') {
+            await saveChatSettings(chatKey, {
+                ...createDefaultSettings(),
+                ...oldSettings,
+            });
+        }
+
+        await memoryStorage.setItem(migrationKey, true);
     })();
 
     migrationPromises.set(chatKey, migrationPromise);
 
     try {
-        return await migrationPromise;
+        await migrationPromise;
     } finally {
-        if (migrationPromises.get(chatKey) === migrationPromise) {
-            migrationPromises.delete(chatKey);
-        }
+        migrationPromises.delete(chatKey);
     }
 }
-async function saveMemories() {
-    const data = getChatData();
-    if (!data) return false;
 
-    await data.context.saveMetadata();
-    return true;
-}
+async function ensureMigration(chatKey) {
+    if (!chatKey) return;
 
-function showStatus(message) {
-    const element = panel?.querySelector('#stm-status');
-    if (element) element.textContent = message;
-}
-
-function createPanel() {
-    if (panel) return;
-
-    const container =
-        document.querySelector('#extensions_settings2') ||
-        document.querySelector('#extensions_settings');
-
-    if (!container) {
-        console.warn(`[${MODULE_NAME}] Settings panel not found.`);
+    if (
+        migrationReady &&
+        migrationChatKey === chatKey
+    ) {
         return;
     }
 
-    panel = document.createElement('div');
-    panel.id = 'stm-memory-panel';
-    panel.className = 'extension_container';
+    await migrateLegacyMemories(chatKey);
 
-    panel.innerHTML = `
-        <div class="inline-drawer">
-            <div class="inline-drawer-toggle inline-drawer-header">
-                <b>SillyTavern Memories 💙</b>
-                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
-            </div>
-
-            <div class="inline-drawer-content">
-                <p class="stm-description">
-                    Долговременная память текущего чата.
-                </p>
-
-                <div class="stm-setting">
-                    <label>
-                        <input type="checkbox" id="stm-auto-enabled" checked>
-                        <b>Auto Memories</b>
-                    </label>
-                    <small>Автоматически анализировать историю чата.</small>
-                </div>
-
-                <div class="stm-setting">
-                    <label for="stm-interval">
-                        <b>Memory Interval</b>
-                    </label>
-                    <input
-                        type="number"
-                        id="stm-interval"
-                        min="1"
-                        max="200"
-                        value="20"
-                    >
-                    <small>Количество новых сообщений до анализа.</small>
-                </div>
-
-                <hr>
-
-                <textarea
-                    id="stm-new-memory"
-                    rows="4"
-                    placeholder="Запиши важное событие, факт или воспоминание..."
-                ></textarea>
-
-                <div class="stm-buttons">
-                    <button id="stm-add-memory" class="menu_button">
-                        Добавить воспоминание
-                    </button>
-
-                    <button id="stm-test-ai" class="menu_button">
-                        Проверить анализ ИИ
-                    </button>
-                </div>
-
-                <div id="stm-ai-result" class="stm-memory-card">
-                    Здесь появится результат анализа.
-                </div>
-
-                <div id="stm-status" class="stm-status">
-                    Ожидание...
-                </div>
-
-                <hr>
-
-                <b>Сохранённые воспоминания</b>
-                <div id="stm-memory-list"></div>
-            </div>
-        </div>
-    `;
-
-    container.appendChild(panel);
-
-    panel.querySelector('#stm-test-ai')
-        .addEventListener('click', () => processQueue(true));
-
-    panel.querySelector('#stm-add-memory')
-        .addEventListener('click', addMemory);
-
-    panel.querySelector('#stm-auto-enabled')
-        .addEventListener('change', updateSettings);
-
-    panel.querySelector('#stm-interval')
-        .addEventListener('change', updateSettings);
-
-    refreshPanel();
+    migrationReady = true;
+    migrationChatKey = chatKey;
 }
 
-async function updateSettings() {
-    const data = getChatData();
-    if (!data) return;
-
-    data.settings.enabled =
-        panel.querySelector('#stm-auto-enabled').checked;
-
-    const interval = Number(
-        panel.querySelector('#stm-interval').value
-    );
-
-    data.settings.interval = Math.min(
-        200,
-        Math.max(1, Number.isFinite(interval) ? interval : DEFAULT_INTERVAL)
-    );
-
-    panel.querySelector('#stm-interval').value =
-        data.settings.interval;
-
-    try {
-        await saveMemories();
-        showStatus('Настройки сохранены. 💙');
-
-        if (data.settings.enabled) {
-            processQueue(false);
-        }
-    } catch (error) {
-        console.error(`[${MODULE_NAME}] Settings save failed:`, error);
-        showStatus('Не удалось сохранить настройки.');
-    }
+function tokenizeForIndex(text) {
+    return getTokens(text)
+        .map(normalizeToken)
+        .filter(Boolean);
 }
 
-async function renderMemories() {
-    const list = panel?.querySelector('#stm-memory-list');
-    if (!list) return;
+async function getIndexMeta(chatKey) {
+    const key = getIndexMetaKey(chatKey);
+    const meta = await memoryStorage.getItem(key);
 
-    list.replaceChildren();
-
-    const data = getChatData();
-    const chatKey = getMemoryChatKey();
-
-    if (!data || !chatKey) return;
-
-    try {
-        const migrated = await ensureMemoriesMigrated();
-
-        if (!migrated || getMemoryChatKey() !== chatKey) {
-            return;
-        }
-
-        const memories = await getStoredMemories(chatKey);
-
-        if (getMemoryChatKey() !== chatKey) return;
-
-        if (memories.length === 0) {
-            const empty = document.createElement('p');
-            empty.textContent = 'Пока воспоминаний нет.';
-            list.appendChild(empty);
-            return;
-        }
-
-        memories.forEach((memory) => {
-            const card = document.createElement('div');
-            card.className = 'stm-memory-card';
-
-            const text = document.createElement('p');
-            text.textContent = memory.text;
-
-            const date = document.createElement('small');
-            date.textContent = memory.date
-                ? new Date(memory.date).toLocaleString()
-                : '';
-
-            const remove = document.createElement('button');
-            remove.className = 'menu_button';
-            remove.textContent = 'Удалить';
-
-            remove.addEventListener('click', () => {
-                deleteMemory(memory.id);
-            });
-
-            card.append(text, date, remove);
-            list.appendChild(card);
-        });
-    } catch (error) {
-        console.error(`[${MODULE_NAME}] Memory loading failed:`, error);
-        showStatus('Не удалось загрузить воспоминания.');
-    }
-}
-
-function refreshPanel() {
-    if (!panel) return;
-
-    const data = getChatData();
-
-    if (!data) {
-        showStatus('Открой чат, чтобы работать с памятью.');
-        return;
-    }
-
-    panel.querySelector('#stm-auto-enabled').checked =
-        data.settings.enabled;
-
-    panel.querySelector('#stm-interval').value =
-        data.settings.interval;
-
-    renderMemories();
-    showStatus(`Воспоминаний: ${data.memories.length}`);
-}
-
-
-async function addMemory() {
-    const input = panel?.querySelector('#stm-new-memory');
-    const text = input?.value.trim();
-
-    if (!text) {
-        showStatus('Сначала напиши воспоминание.');
-        return;
-    }
-
-    const chatKey = getMemoryChatKey();
-
-    if (!chatKey) {
-        showStatus('Сначала открой чат.');
-        return;
-    }
-
-    try {
-        const migrated = await ensureMemoriesMigrated();
-
-        if (!migrated || getMemoryChatKey() !== chatKey) {
-            showStatus('Не удалось подготовить хранилище.');
-            return;
-        }
-
-        const memory = {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            text,
-            date: new Date().toISOString(),
+    if (!meta || typeof meta !== 'object') {
+        return {
+            version: INDEX_VERSION,
+            indexedMemories: 0,
+            updatedAt: Date.now(),
         };
-
-        const storageKey = `${chatKey}:${memory.id}`;
-
-        await memoryStorage.setItem(storageKey, memory);
-
-        const saved = await memoryStorage.getItem(storageKey);
-
-        if (!saved || saved.id !== memory.id) {
-            throw new Error('Memory save verification failed.');
-        }
-
-        if (getMemoryChatKey() !== chatKey) return;
-
-        input.value = '';
-        await renderMemories();
-        showStatus('Воспоминание сохранено! 💙');
-    } catch (error) {
-        console.error(`[${MODULE_NAME}] Save failed:`, error);
-        showStatus('Ошибка сохранения.');
     }
+
+    return {
+        version: INDEX_VERSION,
+        indexedMemories: meta.indexedMemories || 0,
+        updatedAt: meta.updatedAt || Date.now(),
+    };
 }
 
-async function deleteMemory(memoryId) {
-    const chatKey = getMemoryChatKey();
+async function saveIndexMeta(chatKey, meta) {
+    await memoryStorage.setItem(
+        getIndexMetaKey(chatKey),
+        {
+            ...meta,
+            version: INDEX_VERSION,
+            updatedAt: Date.now(),
+        },
+    );
+}
 
-    if (!chatKey || !memoryId) return;
+async function getTokenMeta(chatKey, token) {
+    return await memoryStorage.getItem(
+        getTokenMetaKey(chatKey, token),
+    );
+}
 
-    if (!confirm('Удалить это воспоминание?')) return;
+async function saveTokenMeta(chatKey, token, meta) {
+    await memoryStorage.setItem(
+        getTokenMetaKey(chatKey, token),
+        meta,
+    );
+}
 
-    try {
-        const migrated = await ensureMemoriesMigrated();
+function getMemoryTokenMarkerKey(chatKey, memoryId, token) {
+    return `${getChatPrefix(chatKey)}index:memory:${memoryId}:${token}`;
+}
 
-        if (!migrated || getMemoryChatKey() !== chatKey) {
-            showStatus('Не удалось подготовить хранилище.');
-            return;
-        }
+async function addTokenPosting(chatKey, token, memoryId) {
+    if (!token || !memoryId) return;
 
-        const storageKey = `${chatKey}:${memoryId}`;
+    const markerKey = getMemoryTokenMarkerKey(
+        chatKey,
+        memoryId,
+        token,
+    );
 
-        await memoryStorage.removeItem(storageKey);
+    const alreadyAdded = await memoryStorage.getItem(markerKey);
 
-        if (getMemoryChatKey() !== chatKey) return;
+    if (alreadyAdded) return;
 
-        await renderMemories();
-        showStatus('Воспоминание удалено.');
-    } catch (error) {
-        console.error(`[${MODULE_NAME}] Delete failed:`, error);
-        showStatus('Не удалось удалить воспоминание.');
+    let meta = await getTokenMeta(chatKey, token);
+
+    if (!meta || typeof meta !== 'object') {
+        meta = {
+            count: 0,
+            lastPage: 0,
+        };
     }
+
+    let pageNumber = meta.lastPage || 0;
+
+    let pageKey = getTokenPageKey(
+        chatKey,
+        token,
+        pageNumber,
+    );
+
+    let page = await memoryStorage.getItem(pageKey);
+
+    if (!Array.isArray(page)) {
+        page = [];
+    }
+
+    if (page.length >= TOKEN_POSTING_PAGE_SIZE) {
+        pageNumber++;
+
+        pageKey = getTokenPageKey(
+            chatKey,
+            token,
+            pageNumber,
+        );
+
+        page = await memoryStorage.getItem(pageKey);
+
+        if (!Array.isArray(page)) {
+            page = [];
+        }
+    }
+
+    if (!page.includes(memoryId)) {
+        page.push(memoryId);
+
+        await memoryStorage.setItem(
+            pageKey,
+            page,
+        );
+
+        meta.count = (meta.count || 0) + 1;
+    }
+
+    meta.lastPage = pageNumber;
+
+    await saveTokenMeta(
+        chatKey,
+        token,
+        meta,
+    );
+
+    await memoryStorage.setItem(markerKey, true);
 }
-function formatMessages(messages) {
-    return messages.map((message) => {
-        const role = message.is_user ? 'Пользователь' : 'Персонаж';
-        const name = message.name ? ` (${message.name})` : '';
-        const content = String(message.mes || '').trim();
 
-        return `${role}${name}: ${content}`;
-    }).filter(Boolean).join('\n\n');
+async function addToSearchIndex(chatKey, memory) {
+    if (
+        !chatKey ||
+        !memory ||
+        !memory.id ||
+        !memory.text
+    ) {
+        return;
+    }
+
+    const tokens = tokenizeForIndex(memory.text);
+
+    if (!tokens.length) return;
+
+    for (const token of tokens) {
+        await addTokenPosting(
+            chatKey,
+            token,
+            memory.id,
+        );
+    }
+
+    const indexMeta = await getIndexMeta(chatKey);
+
+    indexMeta.indexedMemories++;
+
+    await saveIndexMeta(
+        chatKey,
+        indexMeta,
+    );
 }
 
-function parseMemories(answer) {
-    const cleaned = String(answer || '')
-        .replace(/```[\s\S]*?```/g, '')
-        .trim();
+async function getTokenPostingPage(
+    chatKey,
+    token,
+    pageNumber,
+) {
+    const key = getTokenPageKey(
+        chatKey,
+        token,
+        pageNumber,
+    );
 
-    if (!cleaned || /NO_IMPORTANT_MEMORIES/i.test(cleaned)) {
+    const page = await memoryStorage.getItem(key);
+
+    return Array.isArray(page) ? page : [];
+}
+
+async function getTokenPostingSamples(
+    chatKey,
+    token,
+    maxPages = 8,
+) {
+    const meta = await getTokenMeta(chatKey, token);
+
+    if (!meta || !meta.count) {
         return [];
     }
 
-    return cleaned
-        .split('\n')
-        .map(line => line.trim())
-        .map(line => line.replace(/^[-*•]\s*/, ''))
-        .map(line => line.replace(/^\d+[.)]\s*/, ''))
-        .filter(line => line.length > 10)
-        .filter(line => !/^важные воспоминания:?$/i.test(line));
+    const lastPage = meta.lastPage || 0;
+
+    const pageCount = lastPage + 1;
+
+    const pagesToRead = Math.min(
+        pageCount,
+        maxPages,
+    );
+
+    const selectedPages = new Set();
+
+    for (let i = 0; i < pagesToRead; i++) {
+        const pageNumber = pagesToRead === 1
+            ? 0
+            : Math.floor(
+                i * lastPage / (pagesToRead - 1),
+            );
+
+        selectedPages.add(pageNumber);
+    }
+
+    const results = [];
+
+    for (const pageNumber of selectedPages) {
+        const page = await getTokenPostingPage(
+            chatKey,
+            token,
+            pageNumber,
+        );
+
+        results.push(...page);
+    }
+
+    return [...new Set(results)];
 }
 
-function normalizeMemory(text) {
-    return text.toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ' ')
-        .trim();
-}
+function calculateMemoryRelevance(memory, queryTokens) {
+    if (!memory || !memory.text || !queryTokens.length) {
+        return 0;
+    }
 
-function mergeMemories(existing, incoming) {
-    const result = [...existing];
+    const memoryTokens = new Set(
+        tokenizeForIndex(memory.text),
+    );
 
-    for (const text of incoming) {
-        const normalized = normalizeMemory(text);
+    let score = 0;
 
-        if (!normalized) continue;
-
-        const duplicate = result.some(memory => {
-            const old = normalizeMemory(memory.text);
-            return old === normalized ||
-                old.includes(normalized) ||
-                normalized.includes(old);
-        });
-
-        if (!duplicate) {
-            result.push({
-                id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-                text,
-                date: new Date().toISOString(),
-            });
+    for (const token of queryTokens) {
+        if (memoryTokens.has(token)) {
+            score++;
         }
+    }
+
+    return score;
+}
+
+async function searchMemories(
+    chatKey,
+    query,
+    options = {},
+) {
+    if (!chatKey) return [];
+
+    const limit = Math.max(
+        1,
+        Math.min(options.limit || 20, 100),
+    );
+
+    const candidateLimit = 1200;
+
+    const queryTokens = tokenizeForIndex(query);
+
+    if (!queryTokens.length) return [];
+
+    const tokenData = [];
+
+    for (const token of queryTokens) {
+        const meta = await getTokenMeta(
+            chatKey,
+            token,
+        );
+
+        if (!meta || !meta.count) continue;
+
+        tokenData.push({
+            token,
+            count: meta.count,
+        });
+    }
+
+    if (!tokenData.length) return [];
+
+    tokenData.sort((a, b) => a.count - b.count);
+
+    const candidates = new Set();
+
+    for (const item of tokenData) {
+        const remaining = candidateLimit - candidates.size;
+
+        if (remaining <= 0) break;
+
+        const ids = await getTokenPostingSamples(
+            chatKey,
+            item.token,
+            8,
+        );
+
+        for (const id of ids) {
+            candidates.add(id);
+
+            if (candidates.size >= candidateLimit) {
+                break;
+            }
+        }
+    }
+
+    if (!candidates.size) return [];
+
+    const results = [];
+
+    for (const memoryId of candidates) {
+        const memory = await getStoredMemory(
+            chatKey,
+            memoryId,
+        );
+
+        if (!memory || !memory.text) continue;
+
+        const score = calculateMemoryRelevance(
+            memory,
+            queryTokens,
+        );
+
+        if (score <= 0) continue;
+
+        results.push({
+            ...memory,
+            relevance: score,
+        });
+    }
+
+    results.sort((a, b) => {
+        if (b.relevance !== a.relevance) {
+            return b.relevance - a.relevance;
+        }
+
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
+    });
+
+    return results.slice(0, limit);
+}
+
+async function ensureSearchIndex(chatKey) {
+    if (!chatKey) return;
+
+    const meta = await getIndexMeta(chatKey);
+
+    if (meta.version === INDEX_VERSION) {
+        return;
+    }
+
+    await saveIndexMeta(chatKey, {
+        ...meta,
+        version: INDEX_VERSION,
+    });
+}
+
+async function removeFromSearchIndex(chatKey, memory) {
+    // Индекс использует постоянные записи.
+    // Удалённые воспоминания пропускаются при поиске,
+    // если их запись больше не существует.
+    // Это позволяет избежать массового переписывания страниц.
+}
+
+function formatMessages(messages) {
+    if (!Array.isArray(messages)) return '';
+
+    return messages.map(message => {
+        const name = message.name ||
+            message.author ||
+            'Неизвестный';
+
+        const text = normalizeText(
+            message.mes || message.text || '',
+        );
+
+        if (!text) return '';
+
+        return `${name}: ${text}`;
+    }).filter(Boolean).join('\n');
+}
+
+function getMessageText(message) {
+    if (!message || typeof message !== 'object') {
+        return '';
+    }
+
+    return normalizeText(
+        message.mes || message.text || '',
+    );
+}
+
+function getMessageName(message) {
+    if (!message || typeof message !== 'object') {
+        return 'Неизвестный';
+    }
+
+    return message.name ||
+        message.author ||
+        (message.is_user ? 'Пользователь' : 'Персонаж');
+}
+
+function formatMessageForAnalysis(message, index) {
+    const name = getMessageName(message);
+    const content = getMessageText(message);
+
+    if (!content) return '';
+
+    return `[Сообщение ${index + 1}] ${name}: ${content}`;
+}
+
+function formatHistoryForAnalysis(messages) {
+    if (!Array.isArray(messages)) return '';
+
+    return messages
+        .map((message, index) => {
+            return formatMessageForAnalysis(
+                message,
+                index,
+            );
+        })
+        .filter(Boolean)
+        .join('\n\n');
+}
+
+function createAnalysisPrompt(history, existingMemories) {
+    return `
+Ты — помощник системы долговременной памяти
+для ролевых историй SillyTavern.
+
+Твоя задача — внимательно анализировать историю
+и сохранять действительно важные воспоминания.
+
+ОСНОВНЫЕ ПРАВИЛА:
+
+1. Запоминай важные события, решения и обещания.
+2. Запоминай изменения отношений персонажей.
+3. Запоминай значимые факты о персонажах.
+4. Запоминай важные детали общего сюжета.
+5. Сохраняй последствия значимых событий.
+6. Не придумывай события и факты.
+7. Не сохраняй обычные приветствия и пустые разговоры.
+8. Не создавай дубликаты существующих воспоминаний.
+9. Если новое событие уточняет старое воспоминание,
+   предложи обновить старую запись.
+10. Не объединяй разные чаты и разные истории.
+
+КОЛИЧЕСТВО:
+
+Ориентир системы — от ${MIN_MEMORIES_PER_ANALYSIS}
+до ${MAX_MEMORIES_PER_ANALYSIS} записей за операцию.
+
+Однако это не приказ заполнять квоту.
+Если важных воспоминаний меньше минимального числа,
+верни только действительно важные записи.
+Никогда не выдумывай факты ради количества.
+
+УЖЕ СОХРАНЁННЫЕ ВОСПОМИНАНИЯ:
+
+${existingMemories || 'Пока воспоминаний нет.'}
+
+ИСТОРИЯ ДЛЯ АНАЛИЗА:
+
+${history}
+
+ФОРМАТ ОТВЕТА:
+
+Верни только корректный JSON без Markdown.
+
+{
+  "memories": [
+    {
+      "action": "ADD",
+      "id": null,
+      "text": "Важное воспоминание"
+    }
+  ]
+}
+
+Для нового воспоминания используй action ADD.
+
+Для изменения существующего используй action UPDATE
+и укажи точный id существующей записи.
+
+Если важных новых событий нет, верни:
+
+{
+  "memories": []
+}
+`;
+}
+
+function extractJsonResponse(response) {
+    if (typeof response !== 'string') {
+        throw new Error('ИИ вернул пустой ответ.');
+    }
+
+    const cleaned = response
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, '');
+
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+
+    if (start === -1 || end === -1 || end <= start) {
+        throw new Error('Не удалось найти JSON в ответе ИИ.');
+    }
+
+    return JSON.parse(
+        cleaned.slice(start, end + 1),
+    );
+}
+
+function normalizeMemoryOperation(operation) {
+    if (!operation || typeof operation !== 'object') {
+        return null;
+    }
+
+    const action = String(
+        operation.action || '',
+    ).toUpperCase();
+
+    if (action !== 'ADD' && action !== 'UPDATE') {
+        return null;
+    }
+
+    const text = normalizeText(operation.text);
+
+    if (!text) return null;
+
+    return {
+        action,
+        id: operation.id ? String(operation.id) : null,
+        text,
+    };
+}
+
+function parseMemoryOperations(response) {
+    const parsed = extractJsonResponse(response);
+
+    if (!parsed || !Array.isArray(parsed.memories)) {
+        throw new Error('В ответе ИИ отсутствует список memories.');
+    }
+
+    return parsed.memories
+        .map(normalizeMemoryOperation)
+        .filter(Boolean)
+        .slice(0, MAX_MEMORIES_PER_ANALYSIS);
+}
+
+async function applyMemoryOperations(
+    chatKey,
+    operations,
+    allowedUpdates = [],
+) {
+    if (!chatKey || !Array.isArray(operations)) {
+        return {
+            added: 0,
+            updated: 0,
+            skipped: 0,
+        };
+    }
+
+    const allowedIds = new Set(
+        allowedUpdates.map(memory => String(memory.id)),
+    );
+
+    const result = {
+        added: 0,
+        updated: 0,
+        skipped: 0,
+    };
+
+    for (const operation of operations) {
+        if (operation.action === 'ADD') {
+            const memory = {
+                id: createMemoryId(),
+                text: operation.text,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                source: 'ai',
+            };
+
+            await saveStoredMemory(chatKey, memory);
+            await addToSearchIndex(chatKey, memory);
+
+            result.added++;
+            continue;
+        }
+
+        if (
+            operation.action === 'UPDATE' &&
+            operation.id &&
+            allowedIds.has(operation.id)
+        ) {
+            const existing = await getStoredMemory(
+                chatKey,
+                operation.id,
+            );
+
+            if (!existing) {
+                result.skipped++;
+                continue;
+            }
+
+            const updated = {
+                ...existing,
+                text: operation.text,
+                updatedAt: Date.now(),
+            };
+
+            await saveStoredMemory(chatKey, updated);
+            await addToSearchIndex(chatKey, updated);
+
+            result.updated++;
+            continue;
+        }
+
+        result.skipped++;
     }
 
     return result;
 }
 
-async function generateAnalysis(data, messages, storedMemories) {
-    const existing = storedMemories
-    .map(memory =>
-        `- ID: ${memory.id}\n  Текст: ${memory.text}`
-    )
-    .join('\n');
-    const history = formatMessages(messages);
-
-    const prompt = `
-Ты помощник системы долговременной памяти.
-
-Твоя задача — выделить действительно важные события,
-факты и изменения в отношениях персонажей из переданного фрагмента истории.
-
-Уже сохранённые воспоминания:
-${existing || 'Пока нет.'}
-
-Новый фрагмент истории:
-${history}
-
-Правила:
-- Не выдумывай факты.
-- Не сохраняй обычные реплики и мелкие бытовые действия.
-- Сохраняй важные события, договорённости, изменения отношений,
-  особенности персонажей и значимые детали сюжета.
-Формат ответа — только корректный JSON без Markdown и пояснений.
-
-Формат ответа:
-
-Верни один JSON-объект с массивом operations.
-
-Каждый элемент массива должен быть одной из двух операций:
-
-ADD:
-- action — строка "ADD".
-- text — текст нового воспоминания.
-
-UPDATE:
-- action — строка "UPDATE".
-- memory_id — точный ID существующего воспоминания.
-- text — полный обновлённый текст воспоминания.
-
-Если изменений нет, верни пустой массив operations.
-
-Дополнительные правила:
-- Не выдумывай факты.
-- Не повторяй уже сохранённые события.
-- UPDATE используй только для уточнения того же события или факта.
-- Для UPDATE копируй точный ID из списка существующих воспоминаний.
-- Никогда не придумывай ID.
-- Сохраняй важные подробности старой записи при обновлении.
-- Не объединяй разные события.
-- Пиши кратко и на русском языке.
-- Не добавляй примеры, пояснения или текст вне JSON.
-`;
-
-    const request = data.context.generateRaw({
-        prompt,
-        responseLength: 350,
-    });
-
-    generationPending = true;
-
-    request.then(
-        () => { generationPending = false; },
-        () => { generationPending = false; }
+function getAnalysisRange(settings, chatLength) {
+    const start = Math.max(
+        0,
+        Math.min(settings.processedThrough || 0, chatLength),
     );
 
-    let timeoutId;
-    let timedOut = false;
+    const interval = Math.max(
+        1,
+        Number(settings.interval) || DEFAULT_SETTINGS.interval,
+    );
 
-    const timeout = new Promise((_, reject) => {
-        timeoutId = setTimeout(() => {
-            timedOut = true;
-            reject(new Error('MEMORY_TIMEOUT'));
-        }, REQUEST_TIMEOUT);
-    });
+    const end = Math.min(
+        chatLength,
+        start + interval,
+    );
 
-    try {
-        const result = await Promise.race([request, timeout]);
+    return {
+        start,
+        end,
+        messages: end > start,
+    };
+}
 
-        if (timedOut) {
-            throw new Error('MEMORY_TIMEOUT');
-        }
-
-        return String(result ?? '').trim();
-    } finally {
-        clearTimeout(timeoutId);
+function getRelevantExistingMemoryText(memories) {
+    if (!Array.isArray(memories) || !memories.length) {
+        return '';
     }
+
+    return memories
+        .map(memory => {
+            return `ID: ${memory.id}\n${memory.text}`;
+        })
+        .join('\n\n');
+}
+
+async function requestMemoryAnalysis(history, existingMemories) {
+    const prompt = createAnalysisPrompt(
+        history,
+        getRelevantExistingMemoryText(existingMemories),
+    );
+
+    const context = extensionContext;
+
+    if (!context || typeof context.generateRaw !== 'function') {
+        throw new Error(
+            'Не найден API генерации SillyTavern.',
+        );
+    }
+
+    return await context.generateRaw({
+        prompt,
+        responseLength: 3500,
+    });
 }
 
 async function processQueue(force = false) {
     if (processing) return;
 
     if (generationPending) {
-        showStatus('Предыдущий запрос ещё выполняется. Попробуй позже.');
+        showStatus('Предыдущая генерация ещё выполняется.');
         return;
     }
 
-    const data = getChatData();
+    const chatKey = getCurrentStorageKey();
 
-if (!data || !data.chat.length) {
-    showStatus('Сначала открой чат с сообщениями.');
-    return;
-}
-
-const chatKey = getMemoryChatKey();
-
-if (!chatKey) {
-    showStatus('Не удалось определить текущий чат.');
-    return;
-}
-
-if (!force && !data.settings.enabled) return;
-    const button = panel?.querySelector('#stm-test-ai');
-    const resultBox = panel?.querySelector('#stm-ai-result');
+    if (!chatKey) {
+        showStatus('Сначала открой чат.');
+        return;
+    }
 
     processing = true;
 
-    if (button) button.disabled = true;
-
-    let completed = 0;
-
     try {
-    const migrated = await ensureMemoriesMigrated();
+        await ensureMigration(chatKey);
+        await ensureSearchIndex(chatKey);
 
-    if (!migrated || getMemoryChatKey() !== chatKey) {
-        showStatus('Не удалось подготовить хранилище памяти.');
-        return;
-    }
+        const context = extensionContext;
 
-    while (true) {
-            const current = getChatData();
+        if (!context || !Array.isArray(context.chat)) {
+            throw new Error('Не удалось получить историю чата.');
+        }
 
-            if (!current || current.chat !== data.chat) {
-                break;
-            }
+        const chat = context.chat;
+        const settings = await getChatSettings(chatKey);
 
-            const settings = current.settings;
-            const start = settings.processedThrough;
-            const total = current.chat.length;
-            const initial = !settings.initialScanComplete;
-            const pending = total - start;
-
-            if (pending <= 0) {
-                settings.initialScanComplete = true;
-                await saveMemories();
-                break;
-            }
-
-            if (!initial && !force && pending < settings.interval) {
-                break;
-            }
-
-            const end = Math.min(
-                total,
-                start + settings.interval
-            );
-
-            const chunk = current.chat.slice(start, end);
-
-            showStatus(
-                initial
-                    ? `Первичный анализ истории: ${start + 1}–${end} из ${total}...`
-                    : `Анализ новых сообщений: ${start + 1}–${end}...`
-            );
-
-            if (resultBox) {
-                resultBox.textContent = 'ИИ анализирует историю чата...';
-            }
-
-            const storedMemories = await getStoredMemories(chatKey);
-
-if (getMemoryChatKey() !== chatKey) {
-    break;
-}
-
-const answer = await generateAnalysis(
-    current,
-    chunk,
-    storedMemories
-);
-
-            const latest = getChatData();
-
-            if (!latest || latest.chat !== data.chat) {
-                break;
-            }
-
-            const extracted = parseMemories(answer);
-
-if (getMemoryChatKey() !== chatKey) {
-    break;
-}
-
-const mergedMemories = mergeMemories(
-    storedMemories,
-    extracted
-);
-
-const newMemories = mergedMemories.filter(memory =>
-    !storedMemories.some(old => old.id === memory.id)
-);
-
-for (const memory of newMemories) {
-    const storageKey = `${chatKey}:${memory.id}`;
-
-    await memoryStorage.setItem(storageKey, memory);
-
-    const saved = await memoryStorage.getItem(storageKey);
-
-    if (
-        !saved ||
-        saved.id !== memory.id ||
-        saved.text !== memory.text
-    ) {
-        throw new Error(
-            `Memory save verification failed: ${memory.id}`
+        const range = getAnalysisRange(
+            settings,
+            chat.length,
         );
-    }
-}
 
-if (getMemoryChatKey() !== chatKey) {
-    break;
-}
-
-const previousProcessedThrough =
-    latest.settings.processedThrough;
-
-const previousInitialScanComplete =
-    latest.settings.initialScanComplete;
-
-latest.memories = mergedMemories;
-latest.settings.processedThrough = end;
-
-if (end >= latest.chat.length) {
-    latest.settings.initialScanComplete = true;
-}
-
-try {
-    await saveMemories();
-} catch (error) {
-    latest.settings.processedThrough = previousProcessedThrough;
-    latest.settings.initialScanComplete =
-        previousInitialScanComplete;
-
-    throw error;
-}
-
-            completed += chunk.length;
-
-            if (resultBox) {
-                resultBox.textContent = extracted.length
-                    ? `Найдено новых воспоминаний: ${extracted.length}\n\n${extracted.join('\n')}`
-                    : 'В этом фрагменте новых важных воспоминаний не найдено.';
-            }
-
-            renderMemories();
-
-            if (!force && latest.settings.initialScanComplete) {
-                const remaining =
-                    latest.chat.length - latest.settings.processedThrough;
-
-                if (remaining < latest.settings.interval) break;
-            }
-
-            if (force && latest.settings.processedThrough >= latest.chat.length) {
-                break;
-            }
+        if (!range.messages) {
+            showStatus('Новых сообщений для анализа нет.');
+            return;
         }
 
-        const latest = getChatData();
+        showStatus('Анализирую историю чата…', 0);
 
-        if (latest) {
-            const remaining =
-                latest.chat.length - latest.settings.processedThrough;
+        const historyMessages = chat.slice(
+            range.start,
+            range.end,
+        );
 
-            showStatus(
-                remaining > 0
-                    ? `Готово. В очереди осталось сообщений: ${remaining}.`
-                    : `Анализ завершён. Обработано сообщений: ${completed}. 💙`
+        const history = formatHistoryForAnalysis(
+            historyMessages,
+        );
+
+        if (!history.trim()) {
+            settings.processedThrough = range.end;
+
+            await saveChatSettings(
+                chatKey,
+                settings,
             );
-        }
-    } catch (error) {
-        console.error(`[${MODULE_NAME}] Analysis failed:`, error);
 
-        if (error.message === 'MEMORY_TIMEOUT') {
-            showStatus('Ошибка: время ожидания истекло (90 секунд). Попробуй позже.');
-            if (resultBox) {
-                resultBox.textContent =
-                    'Модель не ответила за 90 секунд. Необработанные сообщения сохранены в очереди.';
-            }
-        } else {
-            showStatus('Ошибка анализа. Необработанные сообщения сохранены в очереди.');
-            if (resultBox) {
-                resultBox.textContent = 'Не удалось получить ответ от модели.';
-            }
+            showStatus('В выбранном фрагменте нет текста.');
+            return;
         }
+
+        const relevantMemories = await searchMemories(
+            chatKey,
+            history,
+            {
+                limit: 100,
+            },
+        );
+
+        const response = await requestMemoryAnalysis(
+            history,
+            relevantMemories,
+        );
+
+        const operations = parseMemoryOperations(
+            response,
+        );
+
+        const result = await applyMemoryOperations(
+            chatKey,
+            operations,
+            relevantMemories,
+        );
+
+        settings.processedThrough = range.end;
+
+        if (range.end >= chat.length) {
+            settings.initialScanComplete = true;
+        }
+
+        await saveChatSettings(
+            chatKey,
+            settings,
+        );
+
+        showStatus(
+            `Готово. Новых: ${result.added}, обновлено: ${result.updated}.`,
+        );
+
+        await renderMemories(chatKey);
+    } catch (error) {
+        console.error(
+            `[${MODULE_NAME}] Ошибка анализа:`,
+            error,
+        );
+
+        showStatus(
+            `Ошибка анализа: ${error.message || error}`,
+            10000,
+        );
     } finally {
         processing = false;
-
-        if (button) button.disabled = false;
     }
 }
 
 function onNewMessage() {
-    const data = getChatData();
-    if (!data || !data.settings.enabled) return;
+    const chatKey = getCurrentStorageKey();
 
-    const pending =
-        data.chat.length - data.settings.processedThrough;
+    if (!chatKey) return;
 
-    if (!data.settings.initialScanComplete || pending >= data.settings.interval) {
-        processQueue(false);
-    }
-}
+    if (processing || generationPending) return;
 
-function init() {
-    const context = SillyTavern.getContext();
+    getChatSettings(chatKey)
+        .then(settings => {
+            if (!settings.enabled) return;
 
-    createPanel();
+            const chat = extensionContext?.chat;
 
-    if (context.eventSource && context.event_types) {
-        const events = context.event_types;
+            if (!Array.isArray(chat)) return;
 
-        if (events.CHAT_CHANGED) {
-            context.eventSource.on(events.CHAT_CHANGED, () => {
-                refreshPanel();
+            const pending = chat.length -
+                (settings.processedThrough || 0);
+
+            if (
+                !settings.initialScanComplete ||
+                pending >= settings.interval
+            ) {
                 processQueue(false);
-            });
-        }
-
-        if (events.MESSAGE_SENT) {
-            context.eventSource.on(events.MESSAGE_SENT, onNewMessage);
-        }
-
-        if (events.MESSAGE_RECEIVED) {
-            context.eventSource.on(events.MESSAGE_RECEIVED, onNewMessage);
-        }
-    }
-
-    console.log(`[${MODULE_NAME}] Extension loaded.`);
+            }
+        })
+        .catch(error => {
+            console.error(
+                `[${MODULE_NAME}] Ошибка проверки очереди:`,
+                error,
+            );
+        });
 }
 
-const context = SillyTavern.getContext();
+async function toggleAutomaticMemory(enabled) {
+    const chatKey = getCurrentStorageKey();
 
-if (context.eventSource && context.event_types) {
-    context.eventSource.on(context.event_types.APP_READY, init);
+    if (!chatKey) return;
+
+    const settings = await getChatSettings(chatKey);
+
+    settings.enabled = Boolean(enabled);
+
+    await saveChatSettings(
+        chatKey,
+        settings,
+    );
+
+    showStatus(
+        enabled
+            ? 'Автоматическая память включена.'
+            : 'Автоматическая память выключена.',
+    );
+}
+
+function createPanel() {
+    const panel = document.createElement('div');
+
+    panel.id = `${MODULE_NAME}-panel`;
+    panel.className = 'silly-tavern-memories';
+
+    panel.innerHTML = `
+        <div class="stmem-header">
+            <h3>SillyTavern Memories 💙</h3>
+        </div>
+
+        <div class="stmem-controls">
+            <label class="stmem-setting">
+                <input
+                    type="checkbox"
+                    id="${MODULE_NAME}-auto"
+                >
+                <span>Автоматическая память</span>
+            </label>
+
+            <label class="stmem-setting">
+                <span>Интервал анализа:</span>
+                <input
+                    type="number"
+                    id="${MODULE_NAME}-interval"
+                    min="1"
+                    max="200"
+                    value="${DEFAULT_SETTINGS.interval}"
+                >
+            </label>
+
+            <div class="stmem-buttons">
+                <button
+                    type="button"
+                    id="${MODULE_NAME}-analyze"
+                >
+                    Анализировать историю
+                </button>
+
+                <button
+                    type="button"
+                    id="${MODULE_NAME}-refresh"
+                >
+                    Обновить список
+                </button>
+            </div>
+        </div>
+
+        <div
+            id="${MODULE_NAME}-status"
+            class="stmem-status"
+            style="display:none"
+        ></div>
+
+        <div class="stmem-library">
+            <div class="stmem-library-header">
+                <strong>Библиотека воспоминаний</strong>
+                <span id="${MODULE_NAME}-count">0</span>
+            </div>
+
+            <div id="${MODULE_NAME}-memory-list">
+                <p>Пока воспоминаний нет.</p>
+            </div>
+        </div>
+
+        <div class="stmem-capacity">
+            Целевой объём хранилища:
+            ${TARGET_MEMORY_CAPACITY.toLocaleString('ru-RU')}
+            воспоминаний.
+            <small>
+                Реальный объём зависит от ограничений браузера
+                и устройства.
+            </small>
+        </div>
+    `;
+
+    return panel;
+}
+
+async function renderMemories(chatKey) {
+    if (!chatKey) return;
+
+    const list = document.getElementById(
+        `${MODULE_NAME}-memory-list`,
+    );
+
+    const countElement = document.getElementById(
+        `${MODULE_NAME}-count`,
+    );
+
+    if (!list || !countElement) return;
+
+    const count = await getStoredMemoryCount(chatKey);
+
+    const memories = await getStoredMemories(
+        chatKey,
+        100,
+    );
+
+    countElement.textContent = count.toLocaleString('ru-RU');
+
+    list.replaceChildren();
+
+    if (!memories.length) {
+        const empty = document.createElement('p');
+
+        empty.textContent = 'Пока воспоминаний нет.';
+
+        list.appendChild(empty);
+        return;
+    }
+
+    for (const memory of memories) {
+        const item = document.createElement('div');
+
+        item.className = 'stmem-memory';
+
+        const text = document.createElement('p');
+        text.textContent = memory.text;
+
+        const date = document.createElement('small');
+
+        date.textContent = memory.updatedAt
+            ? new Date(memory.updatedAt).toLocaleString('ru-RU')
+            : '';
+
+        item.append(text, date);
+        list.appendChild(item);
+    }
+}
+
+async function updatePanelForCurrentChat() {
+    const chatKey = getCurrentStorageKey();
+
+    currentChatKey = chatKey;
+
+    if (!chatKey) {
+        showStatus('Открой чат, чтобы использовать память.');
+        return;
+    }
+
+    await ensureMigration(chatKey);
+
+    const settings = await getChatSettings(chatKey);
+
+    const autoCheckbox = document.getElementById(
+        `${MODULE_NAME}-auto`,
+    );
+
+    const intervalInput = document.getElementById(
+        `${MODULE_NAME}-interval`,
+    );
+
+    if (autoCheckbox) {
+        autoCheckbox.checked = settings.enabled;
+    }
+
+    if (intervalInput) {
+        intervalInput.value = settings.interval;
+    }
+
+    await renderMemories(chatKey);
+}
+
+function bindPanelEvents() {
+    const autoCheckbox = document.getElementById(
+        `${MODULE_NAME}-auto`,
+    );
+
+    const intervalInput = document.getElementById(
+        `${MODULE_NAME}-interval`,
+    );
+
+    const analyzeButton = document.getElementById(
+        `${MODULE_NAME}-analyze`,
+    );
+
+    const refreshButton = document.getElementById(
+        `${MODULE_NAME}-refresh`,
+    );
+
+    autoCheckbox?.addEventListener('change', async event => {
+        await toggleAutomaticMemory(event.target.checked);
+    });
+
+    intervalInput?.addEventListener('change', async event => {
+        const chatKey = getCurrentStorageKey();
+
+        if (!chatKey) return;
+
+        const value = Number(event.target.value);
+
+        const interval = Math.max(
+            1,
+            Math.min(
+                200,
+                Number.isFinite(value)
+                    ? Math.floor(value)
+                    : DEFAULT_SETTINGS.interval,
+            ),
+        );
+
+        event.target.value = interval;
+
+        const settings = await getChatSettings(chatKey);
+
+        settings.interval = interval;
+
+        await saveChatSettings(chatKey, settings);
+
+        showStatus(`Интервал анализа: ${interval} сообщений.`);
+    });
+
+    analyzeButton?.addEventListener('click', () => {
+        processQueue(true);
+    });
+
+    refreshButton?.addEventListener('click', async () => {
+        await updatePanelForCurrentChat();
+
+        showStatus('Список воспоминаний обновлён.');
+    });
+}
+
+function mountPanel() {
+    const existing = document.getElementById(
+        `${MODULE_NAME}-panel`,
+    );
+
+    if (existing) {
+        existing.remove();
+    }
+
+    panelElement = createPanel();
+
+    document.body.appendChild(panelElement);
+
+    bindPanelEvents();
+}
+
+function getSillyTavernContext() {
+    if (
+        typeof globalThis.SillyTavern?.getContext !== 'function'
+    ) {
+        throw new Error(
+            'Не удалось получить контекст SillyTavern.',
+        );
+    }
+
+    return globalThis.SillyTavern.getContext();
+}
+
+function buildMemoryContext(memories) {
+    if (!Array.isArray(memories) || !memories.length) {
+        return '';
+    }
+
+    const entries = memories.map((memory, index) => {
+        return `${index + 1}. ${memory.text}`;
+    });
+
+    return [
+        'ВАЖНЫЕ ВОСПОМИНАНИЯ ИЗ ПРОШЛОГО:',
+        '',
+        ...entries,
+        '',
+        'Учитывай эти события и факты при продолжении истории.',
+        'Не пересказывай воспоминания без необходимости.',
+        'Не противоречь сохранённым событиям.',
+        'Если воспоминание не относится к текущей ситуации,',
+        'не нужно искусственно упоминать его.',
+    ].join('\n');
+}
+
+async function getRelevantMemoriesForGeneration(chatKey, chat) {
+    if (!chatKey || !Array.isArray(chat)) {
+        return [];
+    }
+
+    const recentMessages = chat.slice(-12);
+
+    const query = formatMessages(recentMessages);
+
+    if (!query.trim()) return [];
+
+    return await searchMemories(
+        chatKey,
+        query,
+        {
+            limit: 20,
+        },
+    );
+}
+
+globalThis.sillyTavernMemoriesGenerateInterceptor =
+    async function(chat, contextSize, abort, type) {
+        if (!Array.isArray(chat)) return;
+
+        const chatKey = getCurrentStorageKey();
+
+        if (!chatKey) return;
+
+        try {
+            await ensureMigration(chatKey);
+            await ensureSearchIndex(chatKey);
+
+            generationPending = true;
+
+            const memories = await getRelevantMemoriesForGeneration(
+                chatKey,
+                chat,
+            );
+
+            if (!memories.length) return;
+
+            const memoryContext = buildMemoryContext(memories);
+
+            if (!memoryContext) return;
+
+            chat.unshift({
+                name: 'System',
+                is_user: false,
+                is_system: true,
+                mes: memoryContext,
+                extra: {
+                    type: 'silly_tavern_memories',
+                },
+            });
+        } catch (error) {
+            console.error(
+                `[${MODULE_NAME}] Ошибка внедрения памяти:`,
+                error,
+            );
+        } finally {
+            generationPending = false;
+        }
+    };
+
+function bindSillyTavernEvents(context) {
+    if (
+        !context ||
+        !context.eventSource ||
+        typeof context.eventSource.on !== 'function'
+    ) {
+        console.warn(
+            `[${MODULE_NAME}] EventSource недоступен.`,
+        );
+
+        return;
+    }
+
+    const events = context.event_types || {};
+
+    const messageReceived = events.MESSAGE_RECEIVED;
+    const chatChanged = events.CHAT_CHANGED;
+    const chatCreated = events.CHAT_CREATED;
+
+    if (messageReceived) {
+        context.eventSource.on(
+            messageReceived,
+            () => {
+                onNewMessage();
+            },
+        );
+    }
+
+    if (chatChanged) {
+        context.eventSource.on(
+            chatChanged,
+            async () => {
+                migrationReady = false;
+                migrationChatKey = null;
+
+                await updatePanelForCurrentChat();
+            },
+        );
+    }
+
+    if (chatCreated) {
+        context.eventSource.on(
+            chatCreated,
+            async () => {
+                migrationReady = false;
+                migrationChatKey = null;
+
+                await updatePanelForCurrentChat();
+            },
+        );
+    }
+}
+
+async function initializeExtension() {
+    try {
+        extensionContext = getSillyTavernContext();
+
+        if (!extensionContext) {
+            throw new Error(
+                'Контекст SillyTavern не найден.',
+            );
+        }
+
+        mountPanel();
+
+        bindSillyTavernEvents(extensionContext);
+
+        const chatKey = getCurrentStorageKey();
+
+        if (chatKey) {
+            await ensureMigration(chatKey);
+            await ensureSearchIndex(chatKey);
+            await updatePanelForCurrentChat();
+        }
+
+        console.log(
+            `[${MODULE_NAME}] Расширение успешно загружено.`,
+        );
+    } catch (error) {
+        console.error(
+            `[${MODULE_NAME}] Ошибка запуска:`,
+            error,
+        );
+
+        showStatus(
+            `Не удалось запустить расширение: ${error.message}`,
+            0,
+        );
+    }
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener(
+        'DOMContentLoaded',
+        initializeExtension,
+        { once: true },
+    );
 } else {
-    init();
+    initializeExtension();
 }
