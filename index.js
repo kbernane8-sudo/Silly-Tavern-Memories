@@ -1,8 +1,6 @@
 
 import { getCurrentChatId } from '../../../script.js';
-import { localforage } from '../../../lib.js';
-import { selected_group } from '../../group-chats.js';
-
+const localforage = window.localforage;
 const MODULE_NAME = 'SillyTavernMemories';
 
 const DATA_KEY = 'silly_tavern_memories';
@@ -53,11 +51,7 @@ function getCurrentStorageKey() {
         return null;
     }
 
-    if (selected_group) {
-        return `group:${selected_group}:${chatId}`;
-    }
-
-    return `character:${chatId}`;
+    return `chat:${chatId}`;
 }
 
 function getChatPrefix(chatKey) {
