@@ -1,4 +1,4 @@
-import { getCurrentChatId } from '../../../script.js';
+import { getCurrentChatId } from '../../../../script.js';
 const localforage = window.localforage;
 const MODULE_NAME = 'SillyTavernMemories';
 
