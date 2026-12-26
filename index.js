@@ -53,7 +53,6 @@ function getCurrentStorageKey() {
 
     return `chat:${chatId}`;
 }
-
 function getChatPrefix(chatKey) {
     return `chat:${chatKey}:`;
 }
