@@ -1227,75 +1227,76 @@ function createPanel() {
     const panel = document.createElement('div');
 
     panel.id = `${MODULE_NAME}-panel`;
-    panel.className = 'silly-tavern-memories';
+    panel.className = 'extension_container';
 
     panel.innerHTML = `
-        <div class="stmem-header">
-            <h3>SillyTavern Memories 💙</h3>
-        </div>
-
-        <div class="stmem-controls">
-            <label class="stmem-setting">
-                <input
-                    type="checkbox"
-                    id="${MODULE_NAME}-auto"
-                >
-                <span>Автоматическая память</span>
-            </label>
-
-            <label class="stmem-setting">
-                <span>Интервал анализа:</span>
-                <input
-                    type="number"
-                    id="${MODULE_NAME}-interval"
-                    min="1"
-                    max="200"
-                    value="${DEFAULT_SETTINGS.interval}"
-                >
-            </label>
-
-            <div class="stmem-buttons">
-                <button
-                    type="button"
-                    id="${MODULE_NAME}-analyze"
-                >
-                    Анализировать историю
-                </button>
-
-                <button
-                    type="button"
-                    id="${MODULE_NAME}-refresh"
-                >
-                    Обновить список
-                </button>
-            </div>
-        </div>
-
-        <div
-            id="${MODULE_NAME}-status"
-            class="stmem-status"
-            style="display:none"
-        ></div>
-
-        <div class="stmem-library">
-            <div class="stmem-library-header">
-                <strong>Библиотека воспоминаний</strong>
-                <span id="${MODULE_NAME}-count">0</span>
+        <div class="inline-drawer">
+            <div class="inline-drawer-toggle inline-drawer-header">
+                <b>SillyTavern Memories 💙</b>
+                <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
             </div>
 
-            <div id="${MODULE_NAME}-memory-list">
-                <p>Пока воспоминаний нет.</p>
-            </div>
-        </div>
+            <div class="inline-drawer-content">
+                <div class="silly-tavern-memories">
+                    <div class="stmem-controls">
+                        <label class="stmem-setting">
+                            <input
+                                type="checkbox"
+                                id="${MODULE_NAME}-auto"
+                            >
+                            <span>Автоматическая память</span>
+                        </label>
 
-        <div class="stmem-capacity">
-            Целевой объём хранилища:
-            ${TARGET_MEMORY_CAPACITY.toLocaleString('ru-RU')}
-            воспоминаний.
-            <small>
-                Реальный объём зависит от ограничений браузера
-                и устройства.
-            </small>
+                        <label class="stmem-setting">
+                            <span>Интервал анализа:</span>
+                            <input
+                                type="number"
+                                id="${MODULE_NAME}-interval"
+                                min="1"
+                                max="200"
+                                value="${DEFAULT_SETTINGS.interval}"
+                            >
+                        </label>
+
+                        <div class="stmem-buttons">
+                            <button type="button" id="${MODULE_NAME}-analyze">
+                                Анализировать историю
+                            </button>
+
+                            <button type="button" id="${MODULE_NAME}-refresh">
+                                Обновить список
+                            </button>
+                        </div>
+                    </div>
+
+                    <div
+                        id="${MODULE_NAME}-status"
+                        class="stmem-status"
+                        style="display:none"
+                    ></div>
+
+                    <div class="stmem-library">
+                        <div class="stmem-library-header">
+                            <strong>Библиотека воспоминаний</strong>
+                            <span id="${MODULE_NAME}-count">0</span>
+                        </div>
+
+                        <div id="${MODULE_NAME}-memory-list">
+                            <p>Пока воспоминаний нет.</p>
+                        </div>
+                    </div>
+
+                    <div class="stmem-capacity">
+                        Целевой объём хранилища:
+                        ${TARGET_MEMORY_CAPACITY.toLocaleString('ru-RU')}
+                        воспоминаний.
+                        <small>
+                            Реальный объём зависит от ограничений браузера
+                            и устройства.
+                        </small>
+                    </div>
+                </div>
+            </div>
         </div>
     `;
 
@@ -1456,9 +1457,18 @@ function mountPanel() {
         existing.remove();
     }
 
+    const container =
+        document.querySelector('#extensions_settings2') ||
+        document.querySelector('#extensions_settings');
+
+    if (!container) {
+        console.warn(`[${MODULE_NAME}] Settings panel not found.`);
+        return;
+    }
+
     panelElement = createPanel();
 
-    document.body.appendChild(panelElement);
+    container.appendChild(panelElement);
 
     bindPanelEvents();
 }
