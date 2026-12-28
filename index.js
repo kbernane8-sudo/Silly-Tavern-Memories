@@ -173,9 +173,13 @@ async function saveStoredMemory(chatKey, memory) {
             error?.code === 1014;
 
         if (isQuotaError) {
-            throw new Error(
-                'Браузерное хранилище заполнено. Не удалось сохранить воспоминание.',
-            );
+    const quotaError = new Error(
+        'Браузерное хранилище заполнено. Не удалось сохранить воспоминание.',
+    );
+
+    quotaError.code = 'STMEM_QUOTA_EXCEEDED';
+
+    throw quotaError;
         }
 
         throw error;
