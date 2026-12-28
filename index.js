@@ -175,7 +175,41 @@ async function deleteStoredMemory(chatKey, memoryId) {
         getMemoryKey(chatKey, memoryId),
     );
 }
+async function addManualMemory(text) {
+    const chatKey = getCurrentStorageKey();
 
+    if (!chatKey) {
+        throw new Error('Сначала открой чат.');
+    }
+
+    const normalizedText = normalizeText(text);
+
+    if (!normalizedText) {
+        throw new Error('Текст воспоминания пуст.');
+    }
+
+    await ensureMigration(chatKey);
+    await ensureSearchIndex(chatKey);
+
+    const now = Date.now();
+
+    const memory = {
+        id: createMemoryId(),
+        text: normalizedText,
+        createdAt: now,
+        updatedAt: now,
+        source: 'manual',
+    };
+
+    await saveStoredMemory(chatKey, memory);
+    await addToSearchIndex(chatKey, memory);
+
+    if (getCurrentStorageKey() === chatKey) {
+        await renderMemories(chatKey);
+    }
+
+    return memory;
+}
 async function getStoredMemoryCount(chatKey) {
     if (!chatKey) return 0;
 
