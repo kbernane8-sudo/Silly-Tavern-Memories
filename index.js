@@ -1517,7 +1517,73 @@ function bindPanelEvents() {
         showStatus('Список воспоминаний обновлён.');
     });
 }
+    const addToggleButton = document.getElementById(
+        `${MODULE_NAME}-add-toggle`,
+    );
 
+    const addForm = document.getElementById(
+        `${MODULE_NAME}-add-form`,
+    );
+
+    const addText = document.getElementById(
+        `${MODULE_NAME}-add-text`,
+    );
+
+    const addSaveButton = document.getElementById(
+        `${MODULE_NAME}-add-save`,
+    );
+
+    const addCancelButton = document.getElementById(
+        `${MODULE_NAME}-add-cancel`,
+    );
+
+    addToggleButton?.addEventListener('click', () => {
+        if (!addForm) return;
+
+        addForm.style.display =
+            addForm.style.display === 'none'
+                ? 'block'
+                : 'none';
+    });
+
+    addCancelButton?.addEventListener('click', () => {
+        if (addText) {
+            addText.value = '';
+        }
+
+        if (addForm) {
+            addForm.style.display = 'none';
+        }
+    });
+
+    addSaveButton?.addEventListener('click', async () => {
+        if (!addText || !addSaveButton) return;
+
+        const text = addText.value;
+
+        addSaveButton.disabled = true;
+
+        try {
+            await addManualMemory(text);
+
+            addText.value = '';
+
+            if (addForm) {
+                addForm.style.display = 'none';
+            }
+
+            showStatus('Воспоминание успешно добавлено! 💙');
+        } catch (error) {
+            console.error(
+                '[SillyTavern Memories] Manual memory error:',
+                error,
+            );
+
+            showStatus(error.message || 'Не удалось сохранить воспоминание.');
+        } finally {
+            addSaveButton.disabled = false;
+        }
+    });
 function mountPanel() {
     const existing = document.getElementById(
         `${MODULE_NAME}-panel`,
