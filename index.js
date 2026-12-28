@@ -1652,6 +1652,7 @@ async function renderMemories(chatKey) {
     const count = await getStoredMemoryCount(chatKey);
     const storageBytes = await getChatStorageUsage(chatKey);
 
+    const storageStatus = await checkStorageAvailability();
     const memories = await getStoredMemories(
         chatKey,
         100,
