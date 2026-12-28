@@ -547,9 +547,18 @@ async function addToSearchIndex(chatKey, memory) {
         return;
     }
 
-    const tokens = tokenizeForIndex(memory.text);
+    const tokens = [
+        ...new Set(tokenizeForIndex(memory.text)),
+    ];
 
     if (!tokens.length) return;
+
+    const tokenListKey =
+        `${getChatPrefix(chatKey)}index:memory:${memory.id}:tokens`;
+
+    const previousTokens = await memoryStorage.getItem(
+        tokenListKey,
+    );
 
     for (const token of tokens) {
         await addTokenPosting(
@@ -559,14 +568,21 @@ async function addToSearchIndex(chatKey, memory) {
         );
     }
 
-    const indexMeta = await getIndexMeta(chatKey);
-
-    indexMeta.indexedMemories++;
-
-    await saveIndexMeta(
-        chatKey,
-        indexMeta,
+    await memoryStorage.setItem(
+        tokenListKey,
+        tokens,
     );
+
+    if (!Array.isArray(previousTokens)) {
+        const indexMeta = await getIndexMeta(chatKey);
+
+        indexMeta.indexedMemories++;
+
+        await saveIndexMeta(
+            chatKey,
+            indexMeta,
+        );
+    }
 }
 
 async function getTokenPostingPage(
