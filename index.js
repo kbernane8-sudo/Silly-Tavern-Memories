@@ -187,6 +187,15 @@ async function saveStoredMemory(chatKey, memory) {
 
     return normalized;
 }
+function isStorageQuotaError(error) {
+    return (
+        error?.code === 'STMEM_QUOTA_EXCEEDED' ||
+        error?.name === 'QuotaExceededError' ||
+        error?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        error?.code === 22 ||
+        error?.code === 1014
+    );
+}
 async function deleteStoredMemory(chatKey, memoryId) {
     if (!chatKey || !memoryId) return;
 
