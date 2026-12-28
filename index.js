@@ -1664,7 +1664,31 @@ async function renderMemories(chatKey) {
         storageUsageElement.textContent =
             formatStorageSize(storageBytes);
     }
+let warningElement = document.getElementById(
+    `${MODULE_NAME}-storage-warning`,
+);
 
+if (!warningElement && storageUsageElement) {
+    warningElement = document.createElement('p');
+    warningElement.id = `${MODULE_NAME}-storage-warning`;
+
+    warningElement.style.color = '#e6a23c';
+
+    storageUsageElement.parentElement.appendChild(
+        warningElement,
+    );
+}
+
+if (warningElement) {
+    warningElement.textContent = storageStatus.warning
+        ? '⚠️ Внимание! Браузерное хранилище почти заполнено. Возможны проблемы с сохранением данных.'
+        : '';
+
+    warningElement.style.display = storageStatus.warning
+        ? 'block'
+        : 'none';
+}
+    
     list.replaceChildren();
 
     if (!memories.length) {
