@@ -1516,7 +1516,7 @@ function bindPanelEvents() {
 
         showStatus('Список воспоминаний обновлён.');
     });
-}
+
     const addToggleButton = document.getElementById(
         `${MODULE_NAME}-add-toggle`,
     );
@@ -1545,7 +1545,7 @@ function bindPanelEvents() {
                 ? 'block'
                 : 'none';
     });
-
+}
     addCancelButton?.addEventListener('click', () => {
         if (addText) {
             addText.value = '';
