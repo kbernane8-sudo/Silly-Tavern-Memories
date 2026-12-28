@@ -1136,14 +1136,18 @@ async function applyMemoryOperations(
                 continue;
             }
 
-            const updated = {
-                ...existing,
-                text: operation.text,
-                updatedAt: Date.now(),
-            };
+            // Сначала удаляем старый текст из поискового индекса.
+await removeFromSearchIndex(chatKey, existing);
 
-            await saveStoredMemory(chatKey, updated);
-            await addToSearchIndex(chatKey, updated);
+const updated = {
+    ...existing,
+    text: operation.text,
+    updatedAt: Date.now(),
+};
+
+// Сохраняем обновлённое воспоминание и индексируем его заново.
+await saveStoredMemory(chatKey, updated);
+await addToSearchIndex(chatKey, updated);
 
             result.updated++;
             continue;
