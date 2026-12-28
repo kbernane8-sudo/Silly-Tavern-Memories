@@ -227,7 +227,29 @@ async function getStoredMemoryCount(chatKey) {
 
     return count;
 }
+async function clearChatMemories(chatKey) {
+    if (!chatKey) {
+        throw new Error('Чат не выбран.');
+    }
 
+    const prefix = getChatPrefix(chatKey);
+    const keysToDelete = [];
+
+    await memoryStorage.iterate((value, key) => {
+        if (
+            typeof key === 'string' &&
+            key.startsWith(prefix)
+        ) {
+            keysToDelete.push(key);
+        }
+    });
+
+    for (const key of keysToDelete) {
+        await memoryStorage.removeItem(key);
+    }
+
+    return keysToDelete.length;
+}
 async function getStoredMemories(chatKey, limit = 100) {
     if (!chatKey) return [];
 
