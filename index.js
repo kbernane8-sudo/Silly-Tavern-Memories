@@ -160,14 +160,29 @@ async function saveStoredMemory(chatKey, memory) {
         throw new Error('Текст воспоминания пуст.');
     }
 
-    await memoryStorage.setItem(
-        getMemoryKey(chatKey, normalized.id),
-        normalized,
-    );
+    try {
+        await memoryStorage.setItem(
+            getMemoryKey(chatKey, normalized.id),
+            normalized,
+        );
+    } catch (error) {
+        const isQuotaError =
+            error?.name === 'QuotaExceededError' ||
+            error?.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+            error?.code === 22 ||
+            error?.code === 1014;
+
+        if (isQuotaError) {
+            throw new Error(
+                'Браузерное хранилище заполнено. Не удалось сохранить воспоминание.',
+            );
+        }
+
+        throw error;
+    }
 
     return normalized;
 }
-
 async function deleteStoredMemory(chatKey, memoryId) {
     if (!chatKey || !memoryId) return;
 
