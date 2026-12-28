@@ -1573,9 +1573,14 @@ async function renderMemories(chatKey) {
         `${MODULE_NAME}-count`,
     );
 
+    const storageUsageElement = document.getElementById(
+        `${MODULE_NAME}-storage-usage`,
+    );
+
     if (!list || !countElement) return;
 
     const count = await getStoredMemoryCount(chatKey);
+    const storageBytes = await getChatStorageUsage(chatKey);
 
     const memories = await getStoredMemories(
         chatKey,
@@ -1583,6 +1588,11 @@ async function renderMemories(chatKey) {
     );
 
     countElement.textContent = count.toLocaleString('ru-RU');
+
+    if (storageUsageElement) {
+        storageUsageElement.textContent =
+            formatStorageSize(storageBytes);
+    }
 
     list.replaceChildren();
 
