@@ -1311,13 +1311,49 @@ function createPanel() {
 
                     <div class="stmem-library">
                         <div class="stmem-library-header">
-                            <strong>Библиотека воспоминаний</strong>
-                            <span id="${MODULE_NAME}-count">0</span>
-                        </div>
+    <strong>Библиотека воспоминаний</strong>
+    <span id="${MODULE_NAME}-count">0</span>
+</div>
 
-                        <div id="${MODULE_NAME}-memory-list">
-                            <p>Пока воспоминаний нет.</p>
-                        </div>
+<div class="stmem-manual-add">
+    <button
+        type="button"
+        id="${MODULE_NAME}-add-toggle"
+    >
+        + Добавить воспоминание
+    </button>
+
+    <div
+        id="${MODULE_NAME}-add-form"
+        style="display:none"
+    >
+        <textarea
+            id="${MODULE_NAME}-add-text"
+            placeholder="Напиши важное воспоминание..."
+            rows="4"
+        ></textarea>
+
+        <div class="stmem-buttons">
+            <button
+                type="button"
+                id="${MODULE_NAME}-add-save"
+            >
+                Сохранить
+            </button>
+
+            <button
+                type="button"
+                id="${MODULE_NAME}-add-cancel"
+            >
+                Отмена
+            </button>
+        </div>
+    </div>
+</div>
+
+<div id="${MODULE_NAME}-memory-list">
+    <p>Пока воспоминаний нет.</p>
+</div>
                     </div>
 
                     <div class="stmem-capacity">
