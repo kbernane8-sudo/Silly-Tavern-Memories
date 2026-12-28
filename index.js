@@ -1545,7 +1545,6 @@ function bindPanelEvents() {
                 ? 'block'
                 : 'none';
     });
-}
     addCancelButton?.addEventListener('click', () => {
         if (addText) {
             addText.value = '';
