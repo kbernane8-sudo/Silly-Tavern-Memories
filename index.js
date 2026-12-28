@@ -268,7 +268,61 @@ function formatStorageSize(bytes) {
 
     return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
 }
+async function checkStorageAvailability() {
+    if (
+        !navigator.storage ||
+        typeof navigator.storage.estimate !== 'function'
+    ) {
+        return {
+            supported: false,
+            warning: false,
+            usage: null,
+            quota: null,
+        };
+    }
 
+    try {
+        const estimate = await navigator.storage.estimate();
+
+        const usage = estimate.usage;
+        const quota = estimate.quota;
+
+        if (
+            typeof usage !== 'number' ||
+            typeof quota !== 'number' ||
+            quota <= 0
+        ) {
+            return {
+                supported: false,
+                warning: false,
+                usage: null,
+                quota: null,
+            };
+        }
+
+        const usageRatio = usage / quota;
+
+        return {
+            supported: true,
+            warning: usageRatio >= 0.9,
+            usage,
+            quota,
+            usageRatio,
+        };
+    } catch (error) {
+        console.warn(
+            `[${MODULE_NAME}] Не удалось проверить хранилище:`,
+            error,
+        );
+
+        return {
+            supported: false,
+            warning: false,
+            usage: null,
+            quota: null,
+        };
+    }
+}
 async function clearChatMemories(chatKey) {
     if (!chatKey) {
         throw new Error('Чат не выбран.');
