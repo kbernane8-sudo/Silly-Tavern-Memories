@@ -1479,6 +1479,15 @@ function createPanel() {
     </div>
 </div>
 
+<div class="stmem-buttons">
+    <button
+        type="button"
+        id="${MODULE_NAME}-clear"
+    >
+        🗑️ Очистить память этого чата
+    </button>
+</div>
+
 <div id="${MODULE_NAME}-memory-list">
     <p>Пока воспоминаний нет.</p>
 </div>
