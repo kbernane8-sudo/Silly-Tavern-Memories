@@ -780,12 +780,73 @@ async function ensureSearchIndex(chatKey) {
 }
 
 async function removeFromSearchIndex(chatKey, memory) {
-    // Индекс использует постоянные записи.
-    // Удалённые воспоминания пропускаются при поиске,
-    // если их запись больше не существует.
-    // Это позволяет избежать массового переписывания страниц.
-}
+    if (!chatKey || !memory || !memory.id) return;
 
+    const tokenListKey =
+        `${getChatPrefix(chatKey)}index:memory:${memory.id}:tokens`;
+
+    const tokens = await memoryStorage.getItem(tokenListKey);
+
+    if (!Array.isArray(tokens)) return;
+
+    for (const token of tokens) {
+        const meta = await getTokenMeta(chatKey, token);
+
+        if (!meta || !meta.count) continue;
+
+        const remainingIds = [];
+
+        for (let pageNumber = 0; pageNumber <= meta.lastPage; pageNumber++) {
+            const page = await getTokenPostingPage(
+                chatKey,
+                token,
+                pageNumber,
+            );
+
+            for (const id of page) {
+                if (id !== memory.id) {
+                    remainingIds.push(id);
+                }
+            }
+
+            await memoryStorage.removeItem(
+                getTokenPageKey(chatKey, token, pageNumber),
+            );
+        }
+
+        const pages = [];
+
+        for (let i = 0; i < remainingIds.length; i += TOKEN_POSTING_PAGE_SIZE) {
+            pages.push(
+                remainingIds.slice(i, i + TOKEN_POSTING_PAGE_SIZE),
+            );
+        }
+
+        for (let i = 0; i < pages.length; i++) {
+            await memoryStorage.setItem(
+                getTokenPageKey(chatKey, token, i),
+                pages[i],
+            );
+        }
+
+        if (remainingIds.length === 0) {
+            await memoryStorage.removeItem(
+                getTokenMetaKey(chatKey, token),
+            );
+        } else {
+            await saveTokenMeta(chatKey, token, {
+                count: remainingIds.length,
+                lastPage: pages.length - 1,
+            });
+        }
+
+        await memoryStorage.removeItem(
+            getMemoryTokenMarkerKey(chatKey, memory.id, token),
+        );
+    }
+
+    await memoryStorage.removeItem(tokenListKey);
+}
 function formatMessages(messages) {
     if (!Array.isArray(messages)) return '';
 
