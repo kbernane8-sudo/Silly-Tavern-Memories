@@ -1847,6 +1847,45 @@ function bindPanelEvents() {
             addSaveButton.disabled = false;
         }
     });
+        const clearButton = document.getElementById(
+        `${MODULE_NAME}-clear`,
+    );
+
+    clearButton?.addEventListener('click', async () => {
+        const chatKey = getCurrentStorageKey();
+
+        if (!chatKey) {
+            showStatus('Сначала открой чат.');
+            return;
+        }
+
+        const confirmed = confirm(
+            'Ты действительно хочешь удалить ВСЕ воспоминания этого чата? Это действие нельзя отменить.',
+        );
+
+        if (!confirmed) return;
+
+        clearButton.disabled = true;
+
+        try {
+            await clearChatMemories(chatKey);
+
+            await renderMemories(chatKey);
+
+            showStatus('Память текущего чата очищена. 💙');
+        } catch (error) {
+            console.error(
+                '[SillyTavern Memories] Clear memory error:',
+                error,
+            );
+
+            showStatus(
+                error.message || 'Не удалось очистить память.',
+            );
+        } finally {
+            clearButton.disabled = false;
+        }
+    });
 }
 function mountPanel() {
     const existing = document.getElementById(
