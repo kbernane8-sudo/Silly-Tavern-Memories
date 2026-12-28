@@ -1583,6 +1583,7 @@ function bindPanelEvents() {
             addSaveButton.disabled = false;
         }
     });
+}
 function mountPanel() {
     const existing = document.getElementById(
         `${MODULE_NAME}-panel`,
