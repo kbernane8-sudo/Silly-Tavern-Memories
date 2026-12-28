@@ -253,6 +253,22 @@ async function getChatStorageUsage(chatKey) {
     return totalBytes;
 }
 
+function formatStorageSize(bytes) {
+    if (bytes < 1024) {
+        return `${bytes} Б`;
+    }
+
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(2)} КБ`;
+    }
+
+    if (bytes < 1024 * 1024 * 1024) {
+        return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+    }
+
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
+}
+
 async function clearChatMemories(chatKey) {
     if (!chatKey) {
         throw new Error('Чат не выбран.');
