@@ -778,25 +778,55 @@ async function ensureSearchIndex(chatKey) {
         version: INDEX_VERSION,
     });
 }
-
 async function removeFromSearchIndex(chatKey, memory) {
     if (!chatKey || !memory || !memory.id) return;
 
+    const memoryId = String(memory.id);
+
     const tokenListKey =
-        `${getChatPrefix(chatKey)}index:memory:${memory.id}:tokens`;
+        `${getChatPrefix(chatKey)}index:memory:${memoryId}:tokens`;
 
-    const tokens = await memoryStorage.getItem(tokenListKey);
+    let tokens = await memoryStorage.getItem(tokenListKey);
 
-    if (!Array.isArray(tokens)) return;
+    // Поддержка старых записей, у которых ещё нет списка токенов.
+    if (!Array.isArray(tokens)) {
+        tokens = tokenizeForIndex(memory.text || '');
+    }
+
+    tokens = [...new Set(tokens)];
+
+    if (!tokens.length) return;
+
+    let wasIndexed = false;
 
     for (const token of tokens) {
+        const markerKey = getMemoryTokenMarkerKey(
+            chatKey,
+            memoryId,
+            token,
+        );
+
+        const marker = await memoryStorage.getItem(markerKey);
+
+        if (marker) {
+            wasIndexed = true;
+        }
+
         const meta = await getTokenMeta(chatKey, token);
 
         if (!meta || !meta.count) continue;
 
+        const lastPage = Number.isInteger(meta.lastPage)
+            ? meta.lastPage
+            : 0;
+
         const remainingIds = [];
 
-        for (let pageNumber = 0; pageNumber <= meta.lastPage; pageNumber++) {
+        for (
+            let pageNumber = 0;
+            pageNumber <= lastPage;
+            pageNumber++
+        ) {
             const page = await getTokenPostingPage(
                 chatKey,
                 token,
@@ -804,7 +834,7 @@ async function removeFromSearchIndex(chatKey, memory) {
             );
 
             for (const id of page) {
-                if (id !== memory.id) {
+                if (String(id) !== memoryId) {
                     remainingIds.push(id);
                 }
             }
@@ -816,9 +846,16 @@ async function removeFromSearchIndex(chatKey, memory) {
 
         const pages = [];
 
-        for (let i = 0; i < remainingIds.length; i += TOKEN_POSTING_PAGE_SIZE) {
+        for (
+            let i = 0;
+            i < remainingIds.length;
+            i += TOKEN_POSTING_PAGE_SIZE
+        ) {
             pages.push(
-                remainingIds.slice(i, i + TOKEN_POSTING_PAGE_SIZE),
+                remainingIds.slice(
+                    i,
+                    i + TOKEN_POSTING_PAGE_SIZE,
+                ),
             );
         }
 
@@ -840,12 +877,22 @@ async function removeFromSearchIndex(chatKey, memory) {
             });
         }
 
-        await memoryStorage.removeItem(
-            getMemoryTokenMarkerKey(chatKey, memory.id, token),
-        );
+        await memoryStorage.removeItem(markerKey);
     }
 
     await memoryStorage.removeItem(tokenListKey);
+
+    // Уменьшаем счётчик только если запись действительно была в индексе.
+    if (wasIndexed) {
+        const indexMeta = await getIndexMeta(chatKey);
+
+        indexMeta.indexedMemories = Math.max(
+            0,
+            (indexMeta.indexedMemories || 0) - 1,
+        );
+
+        await saveIndexMeta(chatKey, indexMeta);
+    }
 }
 function formatMessages(messages) {
     if (!Array.isArray(messages)) return '';
