@@ -227,6 +227,32 @@ async function getStoredMemoryCount(chatKey) {
 
     return count;
 }
+
+async function getChatStorageUsage(chatKey) {
+    if (!chatKey) return 0;
+
+    const prefix = getChatPrefix(chatKey);
+    let totalBytes = 0;
+
+    await memoryStorage.iterate((value, key) => {
+        if (
+            typeof key !== 'string' ||
+            !key.startsWith(prefix)
+        ) {
+            return;
+        }
+
+        const serializedValue = JSON.stringify(value);
+
+        totalBytes += new TextEncoder().encode(key).length;
+        totalBytes += new TextEncoder().encode(
+            serializedValue,
+        ).length;
+    });
+
+    return totalBytes;
+}
+
 async function clearChatMemories(chatKey) {
     if (!chatKey) {
         throw new Error('Чат не выбран.');
