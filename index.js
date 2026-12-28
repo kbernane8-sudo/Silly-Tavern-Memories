@@ -1548,11 +1548,116 @@ async function renderMemories(chatKey) {
             ? new Date(memory.updatedAt).toLocaleString('ru-RU')
             : '';
 
-        item.append(text, date);
+        const actions = document.createElement('div');
+        actions.className = 'stmem-memory-actions';
+
+        const editButton = document.createElement('button');
+        editButton.textContent = '✏️ Изменить';
+
+        const deleteButton = document.createElement('button');
+        deleteButton.textContent = '🗑️ Удалить';
+
+        editButton.addEventListener('click', () => {
+            const editor = document.createElement('textarea');
+            editor.value = memory.text;
+            editor.rows = 3;
+
+            const saveButton = document.createElement('button');
+            saveButton.textContent = 'Сохранить';
+
+            const cancelButton = document.createElement('button');
+            cancelButton.textContent = 'Отмена';
+
+            const editorActions = document.createElement('div');
+
+            editorActions.append(saveButton, cancelButton);
+
+            item.replaceChildren(
+                editor,
+                editorActions,
+            );
+
+            cancelButton.addEventListener('click', () => {
+                renderMemories(chatKey);
+            });
+
+            saveButton.addEventListener('click', async () => {
+                const newText = editor.value.trim();
+
+                if (!newText) {
+                    showStatus('Текст воспоминания не может быть пустым.');
+                    return;
+                }
+
+                saveButton.disabled = true;
+
+                try {
+                    await removeFromSearchIndex(chatKey, memory);
+
+                    const updated = {
+                        ...memory,
+                        text: newText,
+                        updatedAt: Date.now(),
+                    };
+
+                    await saveStoredMemory(chatKey, updated);
+                    await addToSearchIndex(chatKey, updated);
+
+                    await renderMemories(chatKey);
+
+                    showStatus('Воспоминание обновлено! 💙');
+                } catch (error) {
+                    console.error(
+                        '[SillyTavern Memories] Edit memory error:',
+                        error,
+                    );
+
+                    showStatus(
+                        error.message || 'Не удалось изменить воспоминание.',
+                    );
+
+                    saveButton.disabled = false;
+                }
+            });
+        });
+
+        deleteButton.addEventListener('click', async () => {
+            if (!confirm('Удалить это воспоминание?')) return;
+
+            deleteButton.disabled = true;
+
+            try {
+                await removeFromSearchIndex(chatKey, memory);
+
+                await deleteStoredMemory(
+                    chatKey,
+                    memory.id,
+                );
+
+                await renderMemories(chatKey);
+
+                showStatus('Воспоминание удалено.');
+            } catch (error) {
+                console.error(
+                    '[SillyTavern Memories] Delete memory error:',
+                    error,
+                );
+
+                showStatus(
+                    error.message || 'Не удалось удалить воспоминание.',
+                );
+
+                deleteButton.disabled = false;
+            }
+        });
+
+        actions.append(editButton, deleteButton);
+
+        item.append(text, date, actions);
+
         list.appendChild(item);
     }
 }
-
 async function updatePanelForCurrentChat() {
     const chatKey = getCurrentStorageKey();
 
