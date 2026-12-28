@@ -1490,6 +1490,10 @@ function createPanel() {
     <strong>Библиотека воспоминаний</strong>
     <span id="${MODULE_NAME}-count">0</span>
 </div>
+<div class="stmem-storage-usage">
+    Занято хранилища:
+    <span id="${MODULE_NAME}-storage-usage">0 Б</span>
+</div>
 
 <div class="stmem-manual-add">
     <button
