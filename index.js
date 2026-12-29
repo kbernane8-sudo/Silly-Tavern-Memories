@@ -1824,34 +1824,16 @@ if (warningElement) {
             try {
                 await removeFromSearchIndex(chatKey, memory);
 
-                await deleteStoredMemory(
-                    chatKey,
-                    memory.id,
-                );
+                                    const updated = {
+                        ...memory,
+                        text: newText,
+                        updatedAt: Date.now(),
+                    };
 
-                await renderMemories(chatKey);
+                    await saveStoredMemory(chatKey, updated);
 
-                showStatus('Воспоминание удалено.');
-            } catch (error) {
-                console.error(
-                    '[SillyTavern Memories] Delete memory error:',
-                    error,
-                );
-
-                showStatus(
-                    error.message || 'Не удалось удалить воспоминание.',
-                );
-
-                deleteButton.disabled = false;
-            }
-        });
-
-        actions.append(editButton, deleteButton);
-
-        item.append(text, date, actions);
-
-        list.appendChild(item);
-    }
+                    await removeFromSearchIndex(chatKey, memory);
+                    await addToSearchIndex(chatKey, updated);
 }
 async function updatePanelForCurrentChat() {
     const chatKey = getCurrentStorageKey();
