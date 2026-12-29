@@ -680,15 +680,7 @@ async function addTokenPosting(chatKey, token, memoryId) {
         meta,
     );
 
-    try {
     await memoryStorage.setItem(markerKey, true);
-} catch (error) {
-    if (isStorageQuotaError(error)) {
-        throw error;
-    }
-
-    throw error;
-    }
 }
 
 async function addToSearchIndex(chatKey, memory) {
