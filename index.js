@@ -1786,35 +1786,20 @@ if (warningElement) {
                 saveButton.disabled = true;
 
                 try {
-                    await removeFromSearchIndex(chatKey, memory);
-                    const updated = {
-                        ...memory,
-                        text: newText,
-                        updatedAt: Date.now(),
-                    };
+    const updated = {
+        ...memory,
+        text: newText,
+        updatedAt: Date.now(),
+    };
 
-                    await saveStoredMemory(chatKey, updated);
+    await saveStoredMemory(chatKey, updated);
 
-                    await removeFromSearchIndex(chatKey, memory);
-                    await addToSearchIndex(chatKey, updated);
+    await removeFromSearchIndex(chatKey, memory);
+    await addToSearchIndex(chatKey, updated);
 
-                    await renderMemories(chatKey);
+    await renderMemories(chatKey);
 
-                    showStatus('Воспоминание обновлено! 💙');
-                } catch (error) {
-                    console.error(
-                        '[SillyTavern Memories] Edit memory error:',
-                        error,
-                    );
-
-                    showStatus(
-                        error.message || 'Не удалось изменить воспоминание.',
-                    );
-
-                    saveButton.disabled = false;
-                }
-            });
-        });
+    showStatus('Воспоминание обновлено! 💙');
 
         deleteButton.addEventListener('click', async () => {
             if (!confirm('Удалить это воспоминание?')) return;
@@ -1835,6 +1820,7 @@ if (warningElement) {
                     await removeFromSearchIndex(chatKey, memory);
                     await addToSearchIndex(chatKey, updated);
 }
+        }
 async function updatePanelForCurrentChat() {
     const chatKey = getCurrentStorageKey();
 
