@@ -1787,7 +1787,6 @@ if (warningElement) {
 
                 try {
                     await removeFromSearchIndex(chatKey, memory);
-
                     const updated = {
                         ...memory,
                         text: newText,
@@ -1795,6 +1794,8 @@ if (warningElement) {
                     };
 
                     await saveStoredMemory(chatKey, updated);
+
+                    await removeFromSearchIndex(chatKey, memory);
                     await addToSearchIndex(chatKey, updated);
 
                     await renderMemories(chatKey);
