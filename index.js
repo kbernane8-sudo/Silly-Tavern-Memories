@@ -2010,7 +2010,7 @@ function bindPanelEvents() {
             addSaveButton.disabled = false;
         }
     });
-        const clearButton = document.getElementById(
+    const clearButton = document.getElementById(
         `${MODULE_NAME}-clear`,
     );
 
