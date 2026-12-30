@@ -1679,8 +1679,8 @@ async function renderMemories(chatKey) {
 
     const count = await getStoredMemoryCount(chatKey);
     const storageBytes = await getChatStorageUsage(chatKey);
-
     const storageStatus = await checkStorageAvailability();
+
     const memories = await getStoredMemories(
         chatKey,
         100,
@@ -1692,36 +1692,35 @@ async function renderMemories(chatKey) {
         storageUsageElement.textContent =
             formatStorageSize(storageBytes);
     }
-let warningElement = document.getElementById(
-    `${MODULE_NAME}-storage-warning`,
-);
 
-if (!warningElement && storageUsageElement) {
-    warningElement = document.createElement('p');
-    warningElement.id = `${MODULE_NAME}-storage-warning`;
-
-    warningElement.style.color = '#e6a23c';
-
-    storageUsageElement.parentElement.appendChild(
-        warningElement,
+    let warningElement = document.getElementById(
+        `${MODULE_NAME}-storage-warning`,
     );
-}
 
-if (warningElement) {
-    warningElement.textContent = storageStatus.warning
-        ? '⚠️ Внимание! Браузерное хранилище почти заполнено. Возможны проблемы с сохранением данных.'
-        : '';
+    if (!warningElement && storageUsageElement) {
+        warningElement = document.createElement('p');
+        warningElement.id = `${MODULE_NAME}-storage-warning`;
+        warningElement.style.color = '#e6a23c';
 
-    warningElement.style.display = storageStatus.warning
-        ? 'block'
-        : 'none';
-}
-    
+        storageUsageElement.parentElement.appendChild(
+            warningElement,
+        );
+    }
+
+    if (warningElement) {
+        warningElement.textContent = storageStatus.warning
+            ? '⚠️ Внимание! Браузерное хранилище почти заполнено. Возможны проблемы с сохранением данных.'
+            : '';
+
+        warningElement.style.display = storageStatus.warning
+            ? 'block'
+            : 'none';
+    }
+
     list.replaceChildren();
 
     if (!memories.length) {
         const empty = document.createElement('p');
-
         empty.textContent = 'Пока воспоминаний нет.';
 
         list.appendChild(empty);
@@ -1730,14 +1729,12 @@ if (warningElement) {
 
     for (const memory of memories) {
         const item = document.createElement('div');
-
         item.className = 'stmem-memory';
 
         const text = document.createElement('p');
         text.textContent = memory.text;
 
         const date = document.createElement('small');
-
         date.textContent = memory.updatedAt
             ? new Date(memory.updatedAt).toLocaleString('ru-RU')
             : '';
@@ -1751,6 +1748,7 @@ if (warningElement) {
         const deleteButton = document.createElement('button');
         deleteButton.textContent = '🗑️ Удалить';
 
+        // Редактирование воспоминания.
         editButton.addEventListener('click', () => {
             const editor = document.createElement('textarea');
             editor.value = memory.text;
@@ -1763,7 +1761,6 @@ if (warningElement) {
             cancelButton.textContent = 'Отмена';
 
             const editorActions = document.createElement('div');
-
             editorActions.append(saveButton, cancelButton);
 
             item.replaceChildren(
@@ -1779,37 +1776,16 @@ if (warningElement) {
                 const newText = editor.value.trim();
 
                 if (!newText) {
-                    showStatus('Текст воспоминания не может быть пустым.');
+                    showStatus(
+                        'Текст воспоминания не может быть пустым.',
+                    );
                     return;
                 }
 
                 saveButton.disabled = true;
 
                 try {
-    const updated = {
-        ...memory,
-        text: newText,
-        updatedAt: Date.now(),
-    };
-
-    await saveStoredMemory(chatKey, updated);
-
-    await removeFromSearchIndex(chatKey, memory);
-    await addToSearchIndex(chatKey, updated);
-
-    await renderMemories(chatKey);
-
-    showStatus('Воспоминание обновлено! 💙');
-
-        deleteButton.addEventListener('click', async () => {
-            if (!confirm('Удалить это воспоминание?')) return;
-
-            deleteButton.disabled = true;
-
-            try {
-                await removeFromSearchIndex(chatKey, memory);
-
-                                    const updated = {
+                    const updated = {
                         ...memory,
                         text: newText,
                         updatedAt: Date.now(),
@@ -1819,8 +1795,67 @@ if (warningElement) {
 
                     await removeFromSearchIndex(chatKey, memory);
                     await addToSearchIndex(chatKey, updated);
+
+                    await renderMemories(chatKey);
+
+                    showStatus('Воспоминание обновлено! 💙');
+                } catch (error) {
+                    console.error(
+                        '[SillyTavern Memories] Edit memory error:',
+                        error,
+                    );
+
+                    showStatus(
+                        error.message ||
+                        'Не удалось изменить воспоминание.',
+                    );
+
+                    saveButton.disabled = false;
+                }
+            });
+        });
+
+        // Удаление отдельного воспоминания.
+        deleteButton.addEventListener('click', async () => {
+            if (!confirm('Удалить это воспоминание?')) {
+                return;
+            }
+
+            deleteButton.disabled = true;
+
+            try {
+                await removeFromSearchIndex(chatKey, memory);
+
+                await deleteStoredMemory(
+                    chatKey,
+                    memory.id,
+                );
+
+                await renderMemories(chatKey);
+
+                showStatus('Воспоминание удалено.');
+            } catch (error) {
+                console.error(
+                    '[SillyTavern Memories] Delete memory error:',
+                    error,
+                );
+
+                showStatus(
+                    error.message ||
+                    'Не удалось удалить воспоминание.',
+                );
+
+                deleteButton.disabled = false;
+            }
+        });
+
+        actions.append(editButton, deleteButton);
+        item.append(text, date, actions);
+
+        list.appendChild(item);
+    }
 }
-        }
+
 async function updatePanelForCurrentChat() {
     const chatKey = getCurrentStorageKey();
 
