@@ -357,12 +357,14 @@ async function clearChatMemories(chatKey) {
     }
 
     const prefix = getChatPrefix(chatKey);
+    const settingsKey = getSettingsKey(chatKey);
     const keysToDelete = [];
 
     await memoryStorage.iterate((value, key) => {
         if (
             typeof key === 'string' &&
-            key.startsWith(prefix)
+            key.startsWith(prefix) &&
+            key !== settingsKey
         ) {
             keysToDelete.push(key);
         }
